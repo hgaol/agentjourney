@@ -6,13 +6,20 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import open from "open";
 import packageDocument from "../package.json" with { type: "json" };
+import { updateAgentJourney } from "./update.js";
 
-export interface CliOptions {
-  command: "start" | "help" | "version";
+interface StartOptions {
+  command: "start";
   dataDirectory: string;
   port: number;
   openBrowser: boolean;
 }
+
+export type CliOptions =
+  | StartOptions
+  | { command: "update"; checkOnly: boolean }
+  | { command: "help" }
+  | { command: "version" };
 
 function expandHome(value: string): string {
   if (value === "~") return os.homedir();
@@ -34,50 +41,64 @@ export function parseCliArguments(
   args: readonly string[],
   environment: NodeJS.ProcessEnv = process.env
 ): CliOptions {
-  let command: CliOptions["command"] = "start";
+  let command: "start" | "update" | undefined;
+  let informationalCommand: "help" | "version" | undefined;
   let dataDirectory = environment.AGENTJOURNEY_DATA_DIR ?? path.join(os.homedir(), ".agentjourney");
-  let port = parsePort(environment.AGENTJOURNEY_PORT ?? "4317");
+  let port: number | undefined;
   let openBrowser = true;
-  let commandSeen = false;
+  let checkOnly = false;
+  let startOptionsSeen = false;
 
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index]!;
-    if (argument === "start") {
-      if (commandSeen) throw new Error("Only one command may be supplied.");
-      commandSeen = true;
+    if (argument === "start" || argument === "update") {
+      if (command) throw new Error("Only one command may be supplied.");
+      command = argument;
       continue;
     }
     if (argument === "--help" || argument === "-h") {
-      command = "help";
+      informationalCommand = "help";
       continue;
     }
     if (argument === "--version" || argument === "-v") {
-      command = "version";
+      informationalCommand = "version";
+      continue;
+    }
+    if (argument === "--check") {
+      checkOnly = true;
       continue;
     }
     if (argument === "--no-open") {
       openBrowser = false;
+      startOptionsSeen = true;
       continue;
     }
     if (argument === "--port" || argument.startsWith("--port=")) {
       const value = argument.includes("=") ? argument.slice(argument.indexOf("=") + 1) : args[++index];
       if (!value) throw new Error("--port requires a value.");
       port = parsePort(value);
+      startOptionsSeen = true;
       continue;
     }
     if (argument === "--data-dir" || argument.startsWith("--data-dir=")) {
       const value = argument.includes("=") ? argument.slice(argument.indexOf("=") + 1) : args[++index];
       if (!value) throw new Error("--data-dir requires a path.");
       dataDirectory = value;
+      startOptionsSeen = true;
       continue;
     }
     throw new Error(`Unknown argument: ${argument}`);
   }
 
+  if (checkOnly && command !== "update") throw new Error("--check requires the update command.");
+  if (command === "update" && startOptionsSeen) throw new Error("The update command only accepts --check, --help, and --version.");
+  if (informationalCommand) return { command: informationalCommand };
+  if (command === "update") return { command, checkOnly };
+
   return {
-    command,
+    command: "start",
     dataDirectory: path.resolve(expandHome(dataDirectory)),
-    port,
+    port: port ?? parsePort(environment.AGENTJOURNEY_PORT ?? "4317"),
     openBrowser
   };
 }
@@ -87,11 +108,13 @@ function usage(): string {
 
 Usage:
   agentjourney [start] [options]
+  agentjourney update [--check]
 
 Options:
   --port <number>    Loopback port (default: 4317)
   --data-dir <path>  Archive/config directory (default: ~/.agentjourney)
   --no-open          Do not open the browser
+  --check            Check for an update without installing it
   -v, --version      Print version and exit
   -h, --help         Print this help and exit`;
 }
@@ -124,6 +147,13 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
   }
   if (options.command === "version") {
     console.log(packageDocument.version);
+    return;
+  }
+  if (options.command === "update") {
+    await updateAgentJourney({
+      checkOnly: options.checkOnly,
+      cliFile: fileURLToPath(import.meta.url)
+    });
     return;
   }
 
@@ -167,7 +197,7 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
 const invokedPath = process.argv[1] ? pathToFileURL(realpathSync(process.argv[1])).href : "";
 if (import.meta.url === invokedPath) {
   runCli().catch((error) => {
-    console.error(`AgentJourney failed to start: ${error instanceof Error ? error.message : "unknown error"}`);
+    console.error(`AgentJourney: ${error instanceof Error ? error.message : "unknown error"}`);
     process.exitCode = 1;
   });
 }

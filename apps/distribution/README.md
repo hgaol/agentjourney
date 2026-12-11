@@ -20,6 +20,12 @@ npm install --global agentjourney
 agentjourney
 ```
 
+## Update AgentJourney
+
+Run `agentjourney update` to install a newer version from npm's `latest` tag when you installed AgentJourney globally with npm. Use `agentjourney update --check` to see your installed version and the latest version without installing it. Restart any running AgentJourney process after an update.
+
+If you launch AgentJourney with `npx`, run `npx --yes agentjourney@latest` to use the current release.
+
 ## Options
 
 ```text
@@ -29,6 +35,7 @@ agentjourney [start]
   --no-open
   --version
   --help
+agentjourney update [--check]
 ```
 
 The host binds only to `127.0.0.1`. The archive defaults to `~/.agentjourney` and remains there when the npm package is updated or removed.

@@ -4,6 +4,7 @@
     "types": ["node", "vitest/globals"]
   },
   "include": [
+    "apps/distribution/**/*.ts",
     "apps/host/**/*.ts",
     "packages/*/src/**/*.ts",
     "packages/*/scripts/**/*.ts",

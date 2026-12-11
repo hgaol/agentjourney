@@ -2,6 +2,10 @@
 
 All notable changes to the public AgentJourney package will be documented here.
 
+## 0.2.1 — 2026-12-11
+
+- Use `agentjourney update` to upgrade an npm global installation or `agentjourney update --check` to check for a newer release.
+
 ## 0.2.0 — 2026-12-11
 
 - Open the archive directly to search, filters, and the journey list. On mobile, filters expand on demand and the replay workspace switches between the transcript, navigation, and inspector.
