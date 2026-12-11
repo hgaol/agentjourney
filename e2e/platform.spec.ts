@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fixturePath } from "@agentjourney/test-fixtures";
 
 const ffmpegExecutable = process.env.AGENTJOURNEY_FFMPEG_EXECUTABLE ?? "ffmpeg";
@@ -16,12 +16,12 @@ async function selectAstryxOption(
   await page.getByRole("option", { name: optionName, exact: true }).click();
 }
 
-async function expectNativeChromeDocked(page: Page, stage: FrameLocator): Promise<void> {
-  const frameBox = await page.locator("iframe.journey-stage").boundingBox();
+async function expectNativeChromeDocked(page: Page, stage: Locator): Promise<void> {
+  const stageBox = await page.locator("div.journey-stage").boundingBox();
   const footerBox = await stage.locator(".stage-native-footer").boundingBox();
-  expect(frameBox).not.toBeNull();
+  expect(stageBox).not.toBeNull();
   expect(footerBox).not.toBeNull();
-  expect(Math.abs((frameBox!.y + frameBox!.height) - (footerBox!.y + footerBox!.height))).toBeLessThan(1);
+  expect(Math.abs((stageBox!.y + stageBox!.height) - (footerBox!.y + footerBox!.height))).toBeLessThan(1);
 }
 
 test("opening the Vite URL directly completes local authorization", async ({ browser }) => {
@@ -31,7 +31,7 @@ test("opening the Vite URL directly completes local authorization", async ({ bro
   page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
   page.on("pageerror", (error) => consoleErrors.push(error.message));
   await page.goto("http://127.0.0.1:5173/");
-  await expect(page.getByRole("heading", { name: "Revisit how the work unfolded." })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "Journeys", exact: true })).toBeVisible({ timeout: 15_000 });
   expect(consoleErrors.filter((message) => !message.includes("401 (Unauthorized)"))).toEqual([]);
   await context.close();
 
@@ -45,24 +45,27 @@ test("opening the Vite URL directly completes local authorization", async ({ bro
 
 test("reviews and re-renders a captured Journey", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Revisit how the work unfolded." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Journeys", exact: true })).toBeVisible();
   await expect(page.getByText("Read the greeting file.")).toBeVisible();
   await page.getByText("Read the greeting file.").click();
 
   await expect(page.getByTestId("terminal-replay-debugger")).toBeVisible();
   await expect(page.locator(".terminal-session-title strong")).toHaveText("Read the greeting file.");
   await expect(page.getByLabel("Terminal session replay")).toBeVisible();
-  const stage = page.frameLocator("iframe.journey-stage");
+  const stage = page.locator("div.journey-stage");
   await expect(stage.getByText("The file contains the greeting constant.", { exact: true })).toBeVisible();
-  await expect(page.locator("iframe.journey-stage")).toHaveAttribute("title", "Pi Journey Stage");
+  await expect(stage).toHaveAccessibleName("Pi Journey Stage");
+  await expect(page.locator("iframe.journey-stage")).toHaveCount(0);
 
-  await page.getByLabel("Renderer").selectOption("builtin.codex-cli");
-  await expect(page.locator("iframe.journey-stage")).toHaveAttribute("title", "OpenAI Codex Journey Stage");
+  await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.codex-cli");
+  await expect(stage).toHaveAccessibleName("OpenAI Codex Journey Stage");
   await expect(stage.getByText("The file contains the greeting constant.", { exact: true })).toBeVisible();
 
-  await page.getByLabel("Renderer").selectOption("example.compact-renderer");
-  await expect(page.locator("iframe.journey-stage")).toHaveAttribute("title", "Compact Renderer Journey Stage");
+  await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("example.compact-renderer");
+  await expect(page.getByRole("region", { name: "Compact Renderer Journey Stage" })).toBeVisible();
   await expect(stage.getByRole("heading", { name: /Custom Journey Stage/u })).toBeVisible();
+  await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(7, 18, 15)");
+  await expect(page.locator("iframe")).toHaveCount(0);
 
   await page.getByRole("button", { name: "REPLAY", exact: true }).click();
   await expect(page.getByLabel("Agent Thread replay lanes")).toBeVisible();
@@ -79,9 +82,9 @@ test("reviews and re-renders a captured Journey", async ({ page }) => {
 test("uses an Astryx form dialog for Review annotations", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Read the greeting file.", { exact: true }).click();
-  await page.getByLabel("Renderer").selectOption("builtin.pi");
-  const stage = page.frameLocator("iframe.journey-stage");
-  await expect(stage.locator("body")).toHaveCSS("background-color", "rgb(41, 44, 51)");
+  await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.pi");
+  const stage = page.locator("div.journey-stage");
+  await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
   await page.locator(".terminal-inspector-actions").getByRole("button", { name: "annotate" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Review annotation" });
@@ -89,7 +92,7 @@ test("uses an Astryx form dialog for Review annotations", async ({ page }) => {
   await expect(dialog).toHaveClass(/astryx-dialog/u);
   await expect(page.getByRole("heading", { name: "Review annotation" })).toBeFocused();
   await expect(page.locator("html")).toHaveAttribute("data-astryx-theme", "neutral");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.setViewportSize({ width: 390, height: 700 });
   const narrowDialogBox = await dialog.boundingBox();
   expect(narrowDialogBox).not.toBeNull();
@@ -106,7 +109,82 @@ test("uses an Astryx form dialog for Review annotations", async ({ page }) => {
   await expect(page.getByLabel("Reviewer note")).toHaveValue("Follow up on this result");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await expect(stage.locator("body")).toHaveCSS("background-color", "rgb(41, 44, 51)");
+  await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
+});
+
+test("selects transcript activities by keyboard and keeps search available on mobile", async ({ page }) => {
+  await page.goto("/");
+  await page.getByText("Read the greeting file.", { exact: true }).click();
+  const stage = page.getByRole("region", { name: "Pi Journey Stage" });
+  const prompt = stage.locator('.activity[data-kind="human-input"]').first();
+  await prompt.focus();
+  await page.keyboard.press("Enter");
+  await expect(prompt).toHaveClass(/\bselected\b/u);
+  await expect(prompt).toBeFocused();
+  await expect(page.locator(".terminal-selected-kind")).toHaveText("human input");
+
+  await page.setViewportSize({ width: 390, height: 700 });
+  const search = page.getByRole("textbox", { name: "Find in session" });
+  await expect(search).toBeVisible();
+  await search.fill("greeting constant");
+  await expect(stage.locator("mark").filter({ hasText: "greeting constant" }).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  const panels = page.getByRole("navigation", { name: "Workspace panels" });
+  await panels.getByRole("button", { name: "Inspector" }).click();
+  await expect(page.getByRole("complementary", { name: "Activity inspector" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "evidence", exact: true })).toBeVisible();
+  await expect(stage).toBeHidden();
+  await panels.getByRole("button", { name: "Navigate" }).click();
+  const navigation = page.getByRole("complementary", { name: "Journey navigation" });
+  await expect(navigation.getByRole("heading", { name: /Bookmarks & notes/iu })).toBeVisible();
+  await navigation.getByRole("button", { name: /turn 1/u }).click();
+  await expect(panels.getByRole("button", { name: "Transcript" })).toHaveAttribute("aria-pressed", "true");
+  await expect(stage).toBeVisible();
+});
+
+test("opens an exact archived activity and navigates text matches and bookmarks", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Search canonical activity" }).fill("greeting constant");
+  const result = page.locator(".search-journey-card").filter({ hasText: "Read the greeting file." });
+  await result.click();
+  const url = new URL(page.url());
+  expect(url.searchParams.get("revisionId")).toBeTruthy();
+  expect(url.searchParams.get("interpretationId")).toBeTruthy();
+  const activityId = url.searchParams.get("activityId");
+  expect(activityId).toBeTruthy();
+  await page.reload();
+  const stage = page.getByRole("region", { name: "Pi Journey Stage" });
+  const selected = stage.locator(".activity.selected");
+  await expect(selected).toHaveAttribute("data-activity-id", activityId!);
+
+  const find = page.getByRole("textbox", { name: "Find in session" });
+  await find.fill("greeting");
+  const next = page.getByRole("button", { name: "Next match" });
+  await expect(next).toBeEnabled();
+  await next.click();
+  const nextId = await selected.getAttribute("data-activity-id");
+  expect(nextId).not.toBe(activityId);
+  await find.press("Shift+Enter");
+  await expect(selected).toHaveAttribute("data-activity-id", activityId!);
+
+  await page.getByRole("button", { name: "annotate", exact: true }).click();
+  const annotation = page.getByRole("dialog", { name: "Review annotation" });
+  const previousNote = await annotation.getByLabel("Reviewer note").inputValue();
+  await annotation.getByLabel("Reviewer note").fill("Revisit this search match");
+  await annotation.getByRole("button", { name: "Save annotation" }).click();
+  const bookmarks = page.getByRole("region", { name: "Bookmarks and notes" });
+  const entry = bookmarks.getByRole("listitem").filter({ hasText: "Revisit this search match" });
+  await expect(entry).toBeVisible();
+  await next.click();
+  await entry.getByRole("button").click();
+  await expect(selected).toHaveAttribute("data-activity-id", activityId!);
+
+  await page.getByRole("button", { name: "annotate", exact: true }).click();
+  await annotation.getByLabel("Reviewer note").fill(previousNote);
+  if (!previousNote) await annotation.getByRole("checkbox", { name: "Bookmark this Activity" }).uncheck();
+  await annotation.getByRole("button", { name: "Save annotation" }).click();
+  await expect(entry).toHaveCount(0);
 });
 
 test("uses Astryx across shell controls and forensic dialog shells", async ({ page }) => {
@@ -127,12 +205,14 @@ test("uses Astryx across shell controls and forensic dialog shells", async ({ pa
   await expect(page.getByRole("combobox", { name: "From" })).toBeVisible();
 
   await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "coverage / fidelity" }).click();
   const coverage = page.getByRole("dialog", { name: "Coverage & fidelity" });
   await expect(coverage).toHaveClass(/agentjourney-astryx-dialog/u);
   await page.keyboard.press("Escape");
   await expect(coverage).toBeHidden();
 
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
   await page.getByRole("button", { name: "Evidence" }).click();
   const evidence = page.getByRole("dialog", { name: "Source Evidence inspector" });
   await expect(evidence).toHaveClass(/agentjourney-astryx-dialog/u);
@@ -142,6 +222,7 @@ test("uses Astryx across shell controls and forensic dialog shells", async ({ pa
   await page.keyboard.press("Escape");
   await expect(evidence).toBeHidden();
 
+  await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "review overlay" }).click();
   const overlay = page.getByRole("dialog", { name: "Organize this Journey" });
   await expect(overlay.getByRole("textbox", { name: "Display title" })).toBeVisible();
@@ -160,10 +241,17 @@ test("uses Astryx across shell controls and forensic dialog shells", async ({ pa
 test("keeps Astryx Platform Shell controls inside a narrow viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
+  await expect(page.getByRole("textbox", { name: "Search canonical activity" })).toBeInViewport();
+  await expect(page.getByRole("list", { name: "Journeys", exact: true })).toBeInViewport();
+  const filters = page.getByRole("button", { name: "Filters", exact: true });
+  await expect(filters).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("combobox", { name: "Source" })).toBeHidden();
+  await filters.click();
   await expect(page.getByRole("combobox", { name: "Source" })).toBeVisible();
+  await expect(filters).toHaveAttribute("aria-expanded", "true");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
-  await page.getByRole("link", { name: "Sources" }).click();
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
   await expect(page.getByRole("button", { name: "Choose directory" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
@@ -175,9 +263,9 @@ test("keeps Astryx Platform Shell controls inside a narrow viewport", async ({ p
 test("Pi renderer follows its native TUI visual hierarchy", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Read the greeting file.", { exact: true }).click();
-  await page.getByLabel("Renderer").selectOption("builtin.pi");
-  const stage = page.frameLocator("iframe.journey-stage");
-  await expect(stage.locator("body")).toHaveCSS("background-color", "rgb(41, 44, 51)");
+  await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.pi");
+  const stage = page.locator("div.journey-stage");
+  await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
   await expect(stage.locator(".brand-mark")).toBeHidden();
   await expect(stage.locator(".stage-title")).toHaveCSS("color", "rgb(138, 190, 183)");
   await expect(stage.locator(".stage-native-pi-help-line")).toHaveCSS("color", "rgb(128, 128, 128)");
@@ -207,24 +295,24 @@ test("Pi renderer follows its native TUI visual hierarchy", async ({ page }) => 
   await expect(stage.locator(".stage-native-composer")).toBeVisible();
   await expect(stage.locator('.activity[data-kind="reasoning"] summary').first()).toHaveCSS("font-weight", "400");
   await expect(stage.locator(".stage-native-composer")).toHaveCSS("border-top-color", "rgb(129, 162, 190)");
-  const frameBox = await page.locator("iframe.journey-stage").boundingBox();
+  const stageBox = await page.locator("div.journey-stage").boundingBox();
   const composerBox = await stage.locator(".stage-native-composer").boundingBox();
   const cursorBox = await stage.locator(".stage-native-composer-entry > i").boundingBox();
-  expect(frameBox).not.toBeNull();
+  expect(stageBox).not.toBeNull();
   expect(composerBox).not.toBeNull();
   expect(cursorBox).not.toBeNull();
   expect(composerBox!.height).toBe(38);
   expect(cursorBox).toMatchObject({ width: 8.5, height: 18.5 });
-  expect(composerBox!.x - frameBox!.x).toBe(2.5);
-  expect(Math.abs((frameBox!.x + frameBox!.width) - (composerBox!.x + composerBox!.width))).toBeLessThan(1);
+  expect(composerBox!.x - stageBox!.x).toBe(2.5);
+  expect(Math.abs((stageBox!.x + stageBox!.width) - (composerBox!.x + composerBox!.width))).toBeLessThan(1);
   await expectNativeChromeDocked(page, stage);
 });
 
 test("Claude Code renderer follows the native TUI visual hierarchy", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Inspect greeting module", { exact: true }).click();
-  const stage = page.frameLocator("iframe.journey-stage");
-  const body = stage.locator("body");
+  const stage = page.locator("div.journey-stage");
+  const body = stage.locator(".stage-viewport");
   const human = stage.locator('.activity[data-kind="human-input"]').first();
   const artifact = stage.locator('.activity[data-kind="artifact"]').first();
   const payload = stage.locator(".activity-payload").first();
@@ -264,8 +352,8 @@ test("Claude Code renderer follows the native TUI visual hierarchy", async ({ pa
 test("Codex renderer follows the installed native TUI hierarchy", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Run the greeting tests.", { exact: true }).click();
-  const stage = page.frameLocator("iframe.journey-stage");
-  await expect(stage.locator("body")).toHaveCSS("background-color", "rgb(41, 44, 51)");
+  const stage = page.locator("div.journey-stage");
+  await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
   await expect(stage.locator(".stage-title")).toHaveText("OpenAI Codex");
   await expect(stage.locator(".stage-head")).toHaveCSS("border-top-width", "1px");
   const codexContext = stage.locator('.activity[data-kind="context-injection"]');
@@ -307,11 +395,11 @@ test("Codex renderer follows the installed native TUI hierarchy", async ({ page 
 test("renders prose around inline Markdown tokens without dropping content", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Inspect greeting module", { exact: true }).click();
-  await page.getByLabel("Renderer").selectOption("builtin.claude-code");
-  const stage = page.frameLocator("iframe.journey-stage");
+  await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.claude-code");
+  const stage = page.locator("div.journey-stage");
   const formattedOutput = stage
     .locator('.activity[data-kind="agent-output"]')
-    .filter({ has: stage.locator(".markdown-list-marker") });
+    .filter({ has: page.locator(".markdown-list-marker") });
   await expect(formattedOutput).toHaveCount(1);
   const renderedText = formattedOutput.locator(".activity-text");
   await expect(renderedText).toContainText("The formal-style update compiled cleanly");
@@ -325,8 +413,8 @@ test("renders prose around inline Markdown tokens without dropping content", asy
 test("GitHub Copilot CLI renderer follows its native colorful TUI hierarchy", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Check the greeting implementation.", { exact: true }).click();
-  const stage = page.frameLocator("iframe.journey-stage");
-  await expect(stage.locator("body")).toHaveCSS("background-color", "rgb(41, 44, 51)");
+  const stage = page.locator("div.journey-stage");
+  await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
   await expect(stage.locator(".stage-native-tabs")).toBeVisible();
   await expect(stage.locator(".stage-native-tabs .active")).toHaveCSS("background-color", "rgb(97, 214, 214)");
   await expect(stage.locator(".stage-native-tabs span").nth(1)).toHaveCSS("background-color", "rgb(12, 12, 12)");
@@ -381,8 +469,8 @@ test("GitHub Copilot CLI renderer follows its native colorful TUI hierarchy", as
 test("Copilot styling does not expose selectable empty reasoning rows", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Inspect greeting module", { exact: true }).click();
-  await page.getByLabel("Renderer").selectOption("builtin.github-copilot-cli");
-  const stage = page.frameLocator("iframe.journey-stage");
+  await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.github-copilot-cli");
+  const stage = page.locator("div.journey-stage");
   await expect(stage.locator('.activity[data-kind="reasoning"]:not(:has(.collapsed-activity))')).toHaveCount(0);
   await expect(stage.locator('.activity[data-native-name="mode"]')).toBeHidden();
   await expect(stage.locator('.activity[data-native-name="permission-mode"]')).toBeHidden();
@@ -391,7 +479,7 @@ test("Copilot styling does not expose selectable empty reasoning rows", async ({
 test("starts progressive Replay on the first switch from Review", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Read the greeting file.", { exact: true }).click();
-  const stage = page.frameLocator("iframe.journey-stage");
+  const stage = page.locator("div.journey-stage");
   const finalAnswer = stage.getByText("The focused greeting test failed.", { exact: true });
   await expect(finalAnswer).toBeVisible();
   await page.getByRole("button", { name: "REPLAY", exact: true }).click();
@@ -408,8 +496,8 @@ test("starts progressive Replay on the first switch from Review", async ({ page 
 test("simulates prompt typing in the Copilot composer before submission", async ({ page }) => {
   await page.goto("/");
   await page.getByText("Read the greeting file.", { exact: true }).click();
-  await page.getByLabel("Renderer").selectOption("builtin.github-copilot-cli");
-  const stage = page.frameLocator("iframe.journey-stage");
+  await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.github-copilot-cli");
+  const stage = page.locator("div.journey-stage");
   const promptPlayback = page.getByLabel("Prompt playback");
   await promptPlayback.selectOption("instant");
   await promptPlayback.selectOption("simulated");
@@ -474,7 +562,7 @@ test("streams long responses without rebuilding the complete Stage", async ({ pa
   await page.getByLabel("Content streaming").selectOption("simulated");
   await page.getByLabel("Streaming speed").selectOption("0.5");
   await page.getByLabel("Replay speed").selectOption("4");
-  const stage = page.frameLocator("iframe.journey-stage");
+  const stage = page.locator("div.journey-stage");
   const streamedText = stage.locator('.activity[data-kind="agent-output"] .activity-text').last();
   await expect(streamedText).toContainText("The formal-style", { timeout: 10_000 });
   const initialLength = (await streamedText.textContent())!.length;
@@ -488,6 +576,7 @@ test("exports a configurable source-native Replay as MP4", async ({ page }) => {
   test.skip(!systemFfmpegAvailable, "A separately installed FFmpeg is required for MP4 export");
   await page.goto("/");
   await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "export mp4" }).click();
   const dialog = page.getByRole("dialog", { name: "Export Replay as MP4" });
   await expect(dialog).toBeVisible();
@@ -528,19 +617,19 @@ test("previews and downloads the same interactive source-native HTML export", as
   });
   await page.goto("/");
   await page.getByText("Read the greeting file.", { exact: true }).click();
-  await page.getByLabel("Renderer").selectOption("builtin.pi");
+  await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.pi");
+  await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "export html" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Export interactive HTML" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Generate preview" }).click();
-  const previewElement = dialog.locator('iframe[title="Interactive HTML export preview"]');
-  await expect(previewElement).toBeVisible();
-  const preview = dialog.frameLocator('iframe[title="Interactive HTML export preview"]');
-  await expect(preview.locator("html")).toHaveAttribute("data-export-ready", "true");
+  const preview = dialog.getByRole("region", { name: "Interactive HTML preview" });
+  await expect(preview.locator(".presentation-shell")).toHaveAttribute("data-export-ready", "true");
+  await expect(page.locator("iframe")).toHaveCount(0);
   await expect(preview.getByRole("button", { name: "Replay" })).toBeVisible();
   await expect(preview.getByLabel("Replay playhead")).toBeVisible();
-  const exportedStage = preview.frameLocator("#agentjourney-export-stage");
+  const exportedStage = preview.locator("#agentjourney-export-stage");
   await expect(exportedStage.locator(".stage-title")).toHaveText("Pi");
   await expect(exportedStage.locator(".stage-native-composer")).toBeVisible();
   await expect(exportedStage.locator(".activity")).toHaveCount(12);
@@ -562,6 +651,20 @@ test("previews and downloads the same interactive source-native HTML export", as
   expect(html).toContain('id="agentjourney-export-stage"');
   expect(html).toContain("Simulated TUI stream");
   expect(exportRequests).toBe(1);
+
+  const offline = await page.context().browser()!.newContext({ offline: true });
+  try {
+    const standalone = await offline.newPage();
+    await standalone.setContent(html);
+    await expect(standalone.locator("iframe")).toHaveCount(0);
+    await expect(standalone.locator(".stage-title")).toHaveText("Pi");
+    await expect(standalone.locator(".activity")).toHaveCount(12);
+    await standalone.locator("#prompt").selectOption("instant");
+    await standalone.getByLabel("Replay playhead").fill("6");
+    await expect(standalone.locator(".activity")).toHaveCount(7);
+  } finally {
+    await offline.close();
+  }
 });
 
 test("terminal transcript fills the available center pane", async ({ page }) => {
@@ -581,7 +684,7 @@ test("terminal transcript fills the available center pane", async ({ page }) => 
 
 test("shows date, size, and turn estimates in source scan previews", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Sources" }).click();
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
   const piSource = page.locator(".source-card").filter({
     has: page.getByRole("heading", { name: "Pi", exact: true })
   });
@@ -598,7 +701,7 @@ test("shows date, size, and turn estimates in source scan previews", async ({ pa
 
 test("shows source consent and archive operations", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Sources" }).click();
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Source Roots" })).toBeVisible();
   for (const name of ["Claude Code", "OpenAI Codex CLI", "Pi", "GitHub Copilot CLI"]) {
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();

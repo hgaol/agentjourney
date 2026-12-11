@@ -108,7 +108,8 @@ async function verifyPackagedBrowser(url) {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`${url}/`);
-    await page.getByRole("heading", { name: "Revisit how the work unfolded." }).waitFor({ timeout: 15_000 });
+    await page.getByRole("heading", { name: "Journeys", exact: true }).waitFor({ timeout: 15_000 });
+    await page.getByRole("textbox", { name: "Search canonical activity" }).waitFor({ timeout: 15_000 });
     const deepContext = await browser.newContext();
     try {
       const deepPage = await deepContext.newPage();

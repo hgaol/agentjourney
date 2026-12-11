@@ -1,33 +1,35 @@
-/* Astryx is confined to the browser Platform Shell. Journey Stages render in isolated iframes. */
+/* Astryx is confined to the browser Platform Shell. Journey Stages scope their styles independently. */
 :root[data-astryx-theme="neutral"] {
-  color-scheme: dark;
-  --color-background-surface: #101418;
-  --color-background-body: #0b0d0f;
-  --color-background-card: #12161a;
-  --color-background-popover: #171c21;
-  --color-background-muted: #12161a;
-  --color-text-primary: #e8edf2;
-  --color-text-secondary: #8d98a3;
-  --color-text-disabled: #52606c;
-  --color-accent: #7dd3fc;
-  --color-accent-muted: #172b35;
-  --color-border: #35404a;
-  --color-border-emphasized: #52606c;
-  --font-family-body: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color-scheme: light;
+  --color-background-surface: #fffef9;
+  --color-background-body: #f6f5ee;
+  --color-background-card: #fffef9;
+  --color-background-popover: #fffef9;
+  --color-background-muted: #edf0e8;
+  --color-text-primary: #1a302a;
+  --color-text-secondary: #53675e;
+  --color-text-disabled: #718478;
+  --color-accent: #255e4c;
+  --color-accent-muted: #deeee1;
+  --color-border: #d4dbd1;
+  --color-border-emphasized: #98ad9f;
+  --font-family-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-family-heading: var(--font-family-body);
 }
 
 .agentjourney-astryx-dialog {
-  border: 1px solid #35404a;
-  background: #101418;
-  color: #e8edf2;
-  box-shadow: 0 30px 100px #000;
-  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  border: 1px solid #a8b9ad;
+  border-radius: 14px;
+  background: #fffef9;
+  color: #1a302a;
+  box-shadow: 0 25px 80px #142e2545;
+  font-family: var(--font-family-body);
 }
 
 .agentjourney-astryx-dialog::backdrop,
 .astryx-alert-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(5px);
+  background: rgba(20, 46, 37, 0.45);
+  backdrop-filter: blur(4px);
 }
 
 .agentjourney-astryx-dialog .astryx-layout-header {

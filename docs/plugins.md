@@ -4,7 +4,7 @@ AgentJourney has two separately trusted plugin roles.
 
 ## Renderer Plugins
 
-Executable Renderer Plugins receive one immutable, presentation-redacted `StageDocument` inside the same restricted QuickJS runtime used for untrusted adapter code. They return a validated declarative render tree; AgentJourney creates that tree inside an opaque-origin iframe. Plugin code therefore has no browser DOM, archive, Source Evidence, filesystem, network, browser-storage, or Platform Shell access. Render-tree nodes may carry only typed intents.
+Executable Renderer Plugins receive one immutable, presentation-redacted `StageDocument` inside the same restricted QuickJS runtime used for untrusted adapter code. They return a validated declarative render tree; AgentJourney creates that tree inside a Shadow DOM Stage. Plugin code therefore has no browser DOM, archive, Source Evidence, filesystem, network, browser-storage, or Platform Shell access. Render-tree nodes may carry only typed intents.
 
 - **Style Pack** — scoped CSS only; uses the standard semantic stage renderer.
 - **Renderer** — scoped CSS plus precompiled JavaScript for custom stage DOM.
@@ -34,7 +34,13 @@ globalThis.agentJourneyRenderer = {
 };
 ```
 
-A renderer receives only the selected Review/Replay projection. Future Activities are removed from its Stage Document during Replay. Render-tree tags, text, package-local raster asset references, and typed intents are schema-validated before they reach the iframe.
+A renderer receives only the selected Review/Replay projection. Future Activities are removed from its Stage Document during Replay. Render-tree tags, text, package-local raster asset references, and typed intents are schema-validated before they reach the Stage.
+
+### Package styles
+
+Use local tag, class, or ID selectors and literal colors, typography, spacing, and layout values. Single `:root`, `html`, and `body` selectors target the Stage viewport. Custom properties use the `--stage-` prefix.
+
+AgentJourney skips unsupported selectors, at-rules, and declarations. Reference package raster assets through render-tree nodes. To migrate an older Style Pack, replace styles that depend on imports, animations, pseudo-selectors, or URLs in CSS.
 
 ## Source Adapter Plugins
 

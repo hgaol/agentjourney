@@ -33,13 +33,15 @@ By default data is stored under `~/.agentjourney`. Override it with `AGENTJOURNE
 
 ## Distribution artifact
 
-The repository can build and exercise the single-package npm alpha locally:
+Run the npm package with `npx --yes agentjourney`.
+
+Build and verify the npm package locally:
 
 ```bash
 pnpm release:verify
 ```
 
-This creates an ignored tarball and CycloneDX SBOM under `release/`, installs the tarball without optional dependencies, invokes its `npx` binary, serves the embedded production SPA, exercises QuickJS Renderer and Source Adapter plugins, and verifies persistence across restart, uninstall, and reinstall. Public npm publication remains blocked until the npm package name is claimed/confirmed and the publishing package's fail-closed `private` guard is removed.
+This creates an ignored tarball and CycloneDX SBOM under `release/`, installs the tarball without optional dependencies, invokes its `npx` binary, serves the embedded production SPA, exercises QuickJS Renderer and Source Adapter plugins, and verifies persistence across restart, uninstall, and reinstall.
 
 See [Distribution and publishing](docs/distribution-and-publishing.md).
 
@@ -81,7 +83,7 @@ Each Journey opens in a **Terminal Replay Debugger**: terminal-native transcript
 
 Every Journey defaults to the renderer associated with its Source Agent. The same Canonical Activity can be switched among neutral, Claude Code, Codex, Pi, Copilot, or locally installed renderers. Source-native styles reproduce terminal hierarchy, prompts, markers, density, and reasoning treatment rather than merely recoloring generic cards. The Claude Code, Codex, GitHub Copilot CLI, and Pi packs use screenshot- and live-ANSI-calibrated palettes with source-shaped prompts, tools, editors, and footer chrome.
 
-Built-in renderers are Style Pack plugins rather than hardcoded page variants. Third-party JavaScript renderers execute in capability-free QuickJS and return a validated declarative tree; trusted code renders that tree inside an opaque-origin iframe with scoped plugin CSS. Plugins receive only the selected Stage Document—not Source Evidence or archive access.
+Built-in renderers are Style Pack plugins rather than hardcoded page variants. Third-party JavaScript renderers execute in capability-free QuickJS and return a validated declarative tree; trusted code renders that tree in the page. Built-in Style Packs use their bundled stylesheet. Third-party styles use a restricted set of local selectors and declarations. Plugins receive only the selected Stage Document—not Source Evidence or archive access.
 
 See [Plugin authoring](docs/plugins.md).
 

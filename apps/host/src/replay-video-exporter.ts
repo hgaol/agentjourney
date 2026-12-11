@@ -1,3 +1,4 @@
+import { builtInStylePacks } from "@agentjourney/builtin-renderers";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -13,7 +14,7 @@ import type {
   StageDocument
 } from "@agentjourney/contracts";
 import type { RendererPlugin } from "@agentjourney/plugin-sdk";
-import { buildStageSource, projectStageDocument } from "@agentjourney/portability";
+import { buildVideoStageDocument, projectStageDocument } from "@agentjourney/portability";
 import { chromium, webkit, type Browser, type Page } from "playwright-core";
 
 const MAX_UNIQUE_FRAMES = 5_000;
@@ -236,15 +237,6 @@ async function launchBrowser(
   );
 }
 
-async function connectStage(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const channel = new MessageChannel();
-    (window as typeof window & { agentJourneyVideoPort?: MessagePort }).agentJourneyVideoPort = channel.port1;
-    channel.port1.start();
-    window.postMessage({ type: "agentjourney:init" }, "*", [channel.port2]);
-  });
-}
-
 async function addExportBadge(
   page: Page,
   options: ReplayVideoExportOptionsDocument,
@@ -270,15 +262,12 @@ async function addExportBadge(
 
 async function renderStageFrame(page: Page, stage: StageDocument): Promise<void> {
   await page.evaluate((documentValue: unknown) => {
-    (window as typeof window & { agentJourneyVideoPort?: MessagePort }).agentJourneyVideoPort?.postMessage({
-      type: "render",
-      document: documentValue
-    });
+    const target = window as typeof window & { agentJourneyVideoStage: (value: unknown) => void };
+    target.agentJourneyVideoStage(documentValue);
   }, stage as unknown);
   await page.waitForSelector(".stage");
   await page.evaluate(async () => {
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "auto" });
   });
 }
 
@@ -375,15 +364,14 @@ export class LocalReplayVideoExporter implements ReplayVideoExporter {
         deviceScaleFactor: 1
       });
       const page = await context.newPage();
-      await page.setContent(buildStageSource(input.renderer), { waitUntil: "load" });
-      await connectStage(page);
+      const bundled = builtInStylePacks.some((pack) => pack === input.renderer);
+      await page.setContent(buildVideoStageDocument(input.renderer, bundled), { waitUntil: "load" });
       await addExportBadge(
         page,
         input.options,
         `${input.renderer.manifest.displayName} · ${launched.label}`,
         plan.hasSimulatedInputPaste
       );
-      await page.addStyleTag({ content: "*{animation:none!important;transition:none!important}html{scroll-behavior:auto!important}" });
       const imagePaths: string[] = [];
       publishProgress(input, {
         phase: "rendering",

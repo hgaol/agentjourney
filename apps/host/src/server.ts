@@ -6,7 +6,7 @@ import { unzipSync } from "fflate";
 import { compareInterpretations } from "@agentjourney/activity-graph";
 import type { JourneyArchive, ReviewOverlayUpdate, SearchOptions } from "@agentjourney/archive";
 import { builtInStylePacks, rendererForSourceAgent } from "@agentjourney/builtin-renderers";
-import { renderPresentationHtml } from "@agentjourney/portability";
+import { createPresentationData, renderPresentationDocument } from "@agentjourney/portability";
 import type { CaptureCoordinator } from "./capture-coordinator.js";
 import type { EventHub } from "./event-hub.js";
 import type { LocalAuth } from "./auth.js";
@@ -428,7 +428,7 @@ export async function createServer(dependencies: ServerDependencies): Promise<Fa
 
   app.get("/api/v1/journeys/:journeyId/export/html", async (request, reply) => {
     const { journeyId } = request.params as { journeyId: string };
-    const query = request.query as { rendererId?: string; reveal?: string; revisionId?: string; interpretationId?: string };
+    const query = request.query as { rendererId?: string; reveal?: string; revisionId?: string; interpretationId?: string; format?: string };
     const journey = await dependencies.archive.getJourney(journeyId, {
       ...(query.revisionId ? { revisionId: query.revisionId } : {}),
       ...(query.interpretationId ? { interpretationId: query.interpretationId } : {}),
@@ -441,8 +441,11 @@ export async function createServer(dependencies: ServerDependencies): Promise<Fa
     const exportRenderer = selectedRenderer.javascript
       ? rendererForSourceAgent("neutral-fallback")
       : selectedRenderer;
-    const html = renderPresentationHtml(journey.stage, exportRenderer);
-    reply.header("content-disposition", `attachment; filename=\"${journeyId.slice(0, 12)}.html\"`);
+    const fileName = `${journeyId.slice(0, 12)}.html`;
+    const presentation = createPresentationData(journey.stage, exportRenderer, builtInStylePacks.some((pack) => pack === exportRenderer));
+    if (query.format === "data") return { fileName, presentation };
+    const html = renderPresentationDocument(presentation);
+    reply.header("content-disposition", `attachment; filename="${fileName}"`);
     reply.type("text/html; charset=utf-8");
     return html;
   });

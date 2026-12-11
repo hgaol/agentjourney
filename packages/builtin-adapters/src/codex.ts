@@ -3,6 +3,7 @@ import {
   InterpretationBuilder,
   assertNoTrailingPartialJson,
   asArray,
+  asNumber,
   asRecord,
   asString,
   firstText,
@@ -16,7 +17,7 @@ import {
 
 const manifest = {
   id: "builtin.codex-cli",
-  version: "0.1.3",
+  version: "0.1.4",
   interfaceVersion: "1.0.0",
   displayName: "OpenAI Codex CLI",
   sourceAgent: "codex-cli",
@@ -130,6 +131,57 @@ function decodedToolPayload(value: unknown): unknown {
   }
 }
 
+function usageCounters(value: unknown): number[] | undefined {
+  const record = asRecord(value);
+  const input = asNumber(record?.input_tokens);
+  const output = asNumber(record?.output_tokens);
+  const total = asNumber(record?.total_tokens);
+  if (input === undefined || output === undefined || total === undefined) return undefined;
+  return [
+    input, output, total,
+    asNumber(record?.cached_input_tokens) ?? 0,
+    asNumber(record?.cache_write_input_tokens) ?? 0,
+    asNumber(record?.reasoning_output_tokens) ?? 0
+  ];
+}
+
+function usageFingerprint(usage: unknown, cumulative: unknown): string | undefined {
+  const last = usageCounters(usage);
+  const total = usageCounters(cumulative);
+  return last && total ? JSON.stringify([last, total]) : undefined;
+}
+
+type CompletedActivity = Pick<Parameters<InterpretationBuilder["addActivity"]>[0],
+  "kind" | "actor" | "text" | "nativeName" | "status"
+>;
+
+function completedActivity(item: Record<string, unknown>, type: string): CompletedActivity | undefined {
+  switch (type) {
+    case "UserMessage":
+      return { kind: "human-input", actor: "human", text: itemText(item) };
+    case "AgentMessage":
+      return { kind: "agent-output", actor: "agent", text: itemText(item) };
+    case "Reasoning":
+      return { kind: "reasoning", actor: "agent", text: firstText(item.summary_text) ?? textFrom(item.raw_content) };
+    case "CommandExecution": {
+      const exitCode = asNumber(item.exit_code);
+      const status = exitCode === undefined ? statusFrom(item.status) : statusFrom(exitCode === 0);
+      return { kind: "tool-result", actor: "tool", nativeName: type, status, text: textFrom(item.aggregated_output) };
+    }
+    case "McpToolCall":
+      return {
+        kind: "tool-result",
+        actor: "tool",
+        nativeName: [asString(item.server), asString(item.tool)].filter(Boolean).join(".") || type,
+        status: statusFrom(item.status)
+      };
+    case "ImageView":
+      return { kind: "tool-result", actor: "tool", nativeName: type, text: textFrom(item.path) };
+    default:
+      return undefined;
+  }
+}
+
 function parseCodexFile(
   relativePath: string,
   fileIndex: number,
@@ -157,7 +209,25 @@ function parseCodexFile(
     }).filter(Boolean)
   );
 
-  for (const line of lines) {
+  const responseItemsById = new Map<string, Record<string, unknown>>();
+  const toolOutputsByCallId = new Set<string>();
+  const legacyUsage = new Map<string, number>();
+  for (const { value } of lines) {
+    const payload = asRecord(value?.payload);
+    if (value?.type === "response_item" && payload) {
+      const id = asString(payload.id);
+      if (id) responseItemsById.set(id, payload);
+      const callId = asString(payload.call_id);
+      if (callId && asString(payload.type)?.endsWith("_call_output")) toolOutputsByCallId.add(callId);
+    }
+    if (value?.type === "event_msg" && payload?.type === "token_count") {
+      const info = asRecord(payload.info);
+      const key = usageFingerprint(info?.last_token_usage, info?.total_token_usage);
+      if (key) legacyUsage.set(key, (legacyUsage.get(key) ?? 0) + 1);
+    }
+  }
+
+  for (const [index, line] of lines.entries()) {
     if (!line.value) {
       builder.malformed(line);
       continue;
@@ -183,8 +253,72 @@ function parseCodexFile(
       continue;
     }
 
-    if (recordType === "event_msg") {
-      if (payloadType === "agent_message_delta" || payloadType === "reasoning_content_delta") {
+    if (recordType === "token_usage_record") {
+      const key = usageFingerprint(payload.usage, payload.thread_token_usage);
+      const matches = key ? legacyUsage.get(key) ?? 0 : 0;
+      if (key && matches > 0) {
+        legacyUsage.set(key, matches - 1);
+        builder.disposition(line.anchor, "duplicate", [], "Usage counters also recorded by event_msg token_count");
+        continue;
+      }
+      if (![payload.usage, payload.thread_token_usage, payload.turn_token_usage].some(usageCounters)) {
+        builder.unclassified(line, "Codex token_usage_record has no usage counters");
+        continue;
+      }
+      activityIds.push(builder.addActivity({
+        kind: "usage-observation", anchor: line.anchor, sourceOrder: sourceBase, threadId,
+        timestamp, actor: "system", nativeName: recordType, payload: jsonValue(payload)
+      }));
+    } else if (recordType === "event_msg") {
+      if (payloadType === "item_completed") {
+        const item = asRecord(payload.item);
+        const type = asString(item?.type) ?? "unknown";
+        const activity = item && completedActivity(item, type);
+        if (!item || !activity) {
+          builder.unclassified(line, `unknown Codex completed item: ${type}`);
+          continue;
+        }
+        const id = asString(item.id);
+        const response = id ? responseItemsById.get(id) : undefined;
+        const message = activity.kind === "human-input" || activity.kind === "agent-output";
+        const role = activity.kind === "human-input" ? "user" : "assistant";
+        const eventType = role === "user" ? "user_message" : "agent_message";
+        const matchingNeighbor = message && Boolean(activity.text)
+          && [lines[index - 1]?.value, lines[index + 1]?.value].some((neighbor) => {
+            const counterpart = asRecord(neighbor?.payload);
+            return counterpart && itemText(counterpart) === activity.text && (
+              (neighbor?.type === "event_msg" && counterpart.type === eventType) ||
+              (neighbor?.type === "response_item" && counterpart.type === "message" && counterpart.role === role
+                && (role === "user" || !id || !asString(counterpart.id)))
+            );
+          });
+        const matchingResponse = response && itemText(response) === activity.text && (
+          (message && response.type === "message" && response.role === role) ||
+          (activity.kind === "reasoning" && response.type === "reasoning")
+        );
+        const callId = asString(item.call_id) ?? id;
+        const matchingToolOutput = activity.kind === "tool-result" && callId && toolOutputsByCallId.has(callId);
+        if (matchingNeighbor || matchingResponse || matchingToolOutput) {
+          builder.disposition(line.anchor, "duplicate", [], `Completed ${type} also recorded elsewhere in the rollout`);
+          continue;
+        }
+        if (activity.kind !== "tool-result" && !activity.text) {
+          builder.disposition(line.anchor, "transport", [], `Completed ${type} contains no visible text`);
+          continue;
+        }
+        const streamKey = `${threadId}:${activity.kind}`;
+        const streamedId = deliveryActivities.get(streamKey);
+        if (activity.text && streamedId) {
+          builder.setActivityText(streamedId, activity.text);
+          activityIds.push(streamedId);
+          deliveryActivities.delete(streamKey);
+        } else {
+          activityIds.push(builder.addActivity({
+            ...activity, anchor: line.anchor, sourceOrder: sourceBase, threadId, timestamp, payload: jsonValue(item)
+          }));
+        }
+        if (activity.kind === "human-input" && activity.text) metadata.title ??= activity.text.slice(0, 120);
+      } else if (payloadType === "agent_message_delta" || payloadType === "reasoning_content_delta") {
         const delta = textFrom(payload.delta ?? payload.message ?? payload.text);
         if (delta) {
           const kind = payloadType === "agent_message_delta" ? "agent-output" as const : "reasoning" as const;

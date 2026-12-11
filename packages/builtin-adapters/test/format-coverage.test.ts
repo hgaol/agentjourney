@@ -111,6 +111,52 @@ describe("built-in source format coverage", () => {
     }));
   });
 
+  it("classifies Codex completed items and structured token usage without repeating the transcript", async () => {
+    const usage = { input_tokens: 10, output_tokens: 3, total_tokens: 13 };
+    const total = { input_tokens: 20, output_tokens: 6, total_tokens: 26 };
+    const complete = (item: Record<string, unknown>) => ({
+      type: "event_msg", payload: { type: "item_completed", turn_id: "turn", item }
+    });
+    const text = (value: string) => [{ type: "text", text: value }];
+    const records = [
+      { type: "session_meta", payload: { id: "completed-items" } },
+      { type: "response_item", payload: { type: "message", role: "user", content: text("Check the file") } },
+      complete({ type: "UserMessage", id: "user", content: text("Check the file") }),
+      complete({ type: "AgentMessage", id: "assistant", content: text("Checked the file") }),
+      { type: "response_item", payload: { type: "message", id: "assistant", role: "assistant", content: text("Checked the file") } },
+      complete({ type: "AgentMessage", id: "standalone", content: text("Additional detail") }),
+      complete({ type: "Reasoning", id: "reasoning", summary_text: ["Compare the versions"], raw_content: [] }),
+      complete({ type: "Reasoning", id: "empty", summary_text: [], raw_content: [] }),
+      complete({ type: "CommandExecution", id: "command", command: ["cat", "file.txt"], aggregated_output: "contents", exit_code: 0, status: "completed" }),
+      complete({ type: "McpToolCall", id: "mcp", server: "local", tool: "lookup", status: "failed" }),
+      complete({ type: "ImageView", id: "image", path: "image.png" }),
+      { type: "token_usage_record", payload: { turn_id: "turn", usage, thread_token_usage: total } },
+      { type: "event_msg", payload: { type: "token_count", info: { last_token_usage: usage, total_token_usage: total } } },
+      { type: "token_usage_record", payload: { turn_id: "turn", usage } },
+      complete({ type: "FutureVariant", id: "future" })
+    ];
+    const source = new MemorySource({
+      "rollout.jsonl": records.map((record, index) => JSON.stringify({
+        timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+        ...record
+      })).join("\n")
+    });
+    const [candidate] = await codexCliAdapter.discover(source);
+    const interpretation = await codexCliAdapter.interpret(candidate!, source);
+    const activities = interpretation.activities;
+    expect(activities.filter(({ kind }) => kind === "human-input").map(({ text }) => text)).toEqual(["Check the file"]);
+    expect(activities.filter(({ kind }) => kind === "agent-output").map(({ text }) => text)).toEqual(["Checked the file", "Additional detail"]);
+    expect(activities.filter(({ kind }) => kind === "reasoning").map(({ text }) => text)).toEqual(["Compare the versions"]);
+    expect(activities.filter(({ kind }) => kind === "tool-result")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nativeName: "CommandExecution", status: "succeeded", text: "contents" }),
+      expect.objectContaining({ nativeName: "local.lookup", status: "failed" }),
+      expect.objectContaining({ nativeName: "ImageView", text: "image.png" })
+    ]));
+    expect(activities.filter(({ kind }) => kind === "usage-observation")).toHaveLength(2);
+    expect(activities.filter(({ kind }) => kind === "unclassified")).toHaveLength(1);
+    expect(interpretation.coverage.dispositions).toHaveLength(records.length);
+  });
+
   it("projects current Codex web-search records as one native tool row", async () => {
     const source = new MemorySource({
       "rollout.jsonl": [

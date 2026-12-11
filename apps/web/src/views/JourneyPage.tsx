@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Banner } from "@astryxdesign/core/Banner";
 import { useToast } from "@astryxdesign/core/Toast";
-import { builtInStylePacks, rendererForSourceAgent } from "@agentjourney/builtin-renderers";
+import { builtInStylePacks, rendererById, rendererForSourceAgent } from "@agentjourney/builtin-renderers";
 import type { ActivityDocument, StageDocument } from "@agentjourney/contracts";
 import type { RendererIntent } from "@agentjourney/plugin-sdk";
 import type { ReplayStreamMode } from "@agentjourney/activity-graph";
@@ -16,7 +16,7 @@ import { HtmlExportDialog } from "../components/HtmlExportDialog.js";
 import { OverlayEditor } from "../components/OverlayEditor.js";
 import { ReplayTimeline } from "../components/ReplayTimeline.js";
 import { VideoExportDialog } from "../components/VideoExportDialog.js";
-import { StageFrame } from "../components/StageFrame.js";
+import { JourneyStage } from "../components/JourneyStage.js";
 import { useConfirmation } from "../hooks/useConfirmation.js";
 import { useReplay } from "../hooks/useReplay.js";
 import { shortId, sourceLabel } from "../source-brand.js";
@@ -140,11 +140,39 @@ const TurnRail = memo(function TurnRail(props: {
   );
 });
 
+type ReviewBookmark = StageDocument["annotations"][number] & { activity?: ActivityDocument };
+
+function BookmarkList(props: {
+  bookmarks: ReviewBookmark[];
+  selectedActivityId?: string | undefined;
+  onSeek: (activityId: string) => void;
+}): React.ReactNode {
+  return props.bookmarks.length ? (
+    <ul className="terminal-bookmark-list">
+      {props.bookmarks.map(({ activity, evidenceAnchor, note, bookmarked }) => (
+        <li key={evidenceAnchor}>
+          {activity ? (
+            <button type="button"
+              aria-current={activity.id === props.selectedActivityId ? "true" : undefined}
+              onClick={() => props.onSeek(activity.id)}
+            >
+              <span aria-hidden="true">{bookmarked ? "★ " : "· "}</span>
+              {activityLabel(activity)} · {evidenceAnchor}
+            </button>
+          ) : <span>Unavailable in this interpretation · {evidenceAnchor}</span>}
+          {note && <p>{note}</p>}
+        </li>
+      ))}
+    </ul>
+  ) : <p className="terminal-bookmark-empty">No bookmarks or notes.</p>;
+}
+
 const ActivityDetails = memo(function ActivityDetails(props: {
   activity: ActivityDocument | undefined;
   turnBoundaryProvenance: string | undefined;
   onEvidence: (activityId: string) => void;
   onAnnotate: (activity: ActivityDocument) => void;
+  onCopyLink: (activity: ActivityDocument) => void;
 }): React.ReactNode {
   const activity = props.activity;
   return (
@@ -165,6 +193,7 @@ const ActivityDetails = memo(function ActivityDetails(props: {
           <div className="terminal-inspector-actions">
             <button onClick={() => props.onEvidence(activity.id)}>evidence</button>
             <button onClick={() => props.onAnnotate(activity)}>annotate</button>
+            <button title="Copy activity link" onClick={() => props.onCopyLink(activity)}>copy link</button>
             <button onClick={() => void navigator.clipboard.writeText(
               activity.text ?? JSON.stringify(activity.payload)
             )}>copy</button>
@@ -183,8 +212,7 @@ export function JourneyPage(): React.ReactNode {
   const client = useQueryClient();
   const confirmation = useConfirmation();
   const showToast = useToast();
-  const [revisionId, setRevisionId] = useState<string>();
-  const [interpretationId, setInterpretationId] = useState<string>();
+  const { revisionId, interpretationId, activityId: linkedActivityId } = useSearch({ from: "/journeys/$journeyId" });
   const [reveal, setReveal] = useState(false);
   const journey = useQuery({
     queryKey: ["journey", journeyId, revisionId, interpretationId, reveal],
@@ -201,7 +229,10 @@ export function JourneyPage(): React.ReactNode {
   const [streamMode, setStreamMode] = useState<ReplayStreamMode>("events");
   const [simulatePromptTyping, setSimulatePromptTyping] = useState(true);
   const [stageSearch, setStageSearch] = useState("");
-  const [selectedActivityId, setSelectedActivityId] = useState<string>();
+  const [activityJump, setActivityJump] = useState(0);
+  const [workbenchPane, setWorkbenchPane] = useState<"transcript" | "navigation" | "inspector">("transcript");
+  const [inspectorPane, setInspectorPane] = useState<"activity" | "tools">("activity");
+  const [selectedActivityId, setSelectedActivityId] = useState(linkedActivityId);
   const [evidenceSelection, setEvidenceSelection] = useState<{
     activityId?: string;
     evidenceAnchor?: string;
@@ -229,6 +260,20 @@ export function JourneyPage(): React.ReactNode {
     }
     return result;
   }, [journey.data?.stage.turns]);
+  const bookmarks = useMemo<ReviewBookmark[]>(() => {
+    const stage = journey.data?.stage;
+    if (!stage) return [];
+    const activityByAnchor = new Map<string, ActivityDocument>();
+    for (const activity of stage.activities) {
+      if (!activityByAnchor.has(activity.evidenceAnchor)) activityByAnchor.set(activity.evidenceAnchor, activity);
+    }
+    return stage.annotations
+      .filter(({ bookmarked, note }) => bookmarked || Boolean(note))
+      .map((annotation) => {
+        const activity = activityByAnchor.get(annotation.evidenceAnchor);
+        return activity ? { ...annotation, activity } : annotation;
+      });
+  }, [journey.data?.stage]);
   const hasSourceOrderFrames = useMemo(
     () => replay.frames.some(({ timing }) => timing === "source-order"),
     [replay.frames]
@@ -248,10 +293,11 @@ export function JourneyPage(): React.ReactNode {
 
   useEffect(() => {
     replay.reset();
-    setSelectedActivityId(undefined);
+    setSelectedActivityId(linkedActivityId);
+    if (linkedActivityId) setView("review");
   // Reset only when the selected evidence or interpretation changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revisionId, interpretationId]);
+  }, [journeyId, revisionId, interpretationId, linkedActivityId]);
 
   useEffect(() => {
     if (view === "replay" && replay.current) setSelectedActivityId(replay.current.activityId);
@@ -276,7 +322,7 @@ export function JourneyPage(): React.ReactNode {
         view,
         streamMode,
         ...(stageSearch.trim() ? { searchQuery: stageSearch.trim() } : {}),
-        ...(selectedActivityId ? { selectedActivityId } : {}),
+        ...(selectedActivityId && activityById.has(selectedActivityId) ? { selectedActivityId } : {}),
         ...(view === "replay" && playheadFrame
           ? {
               playheadActivityId: playheadFrame.activityId,
@@ -373,10 +419,33 @@ export function JourneyPage(): React.ReactNode {
 
   const seekActivity = useCallback((activityId: string, replayMode = view === "replay"): void => {
     setSelectedActivityId(activityId);
+    setInspectorPane("activity");
+    setWorkbenchPane("transcript");
     if (!replayMode) return;
     const index = replay.frames.findIndex((frame) => frame.activityId === activityId);
     if (index >= 0) replay.setIndex(index);
   }, [replay.frames, replay.setIndex, view]);
+
+  const openReviewActivity = (activityId: string): void => {
+    replay.setPlaying(false);
+    setView("review");
+    seekActivity(activityId, false);
+    setActivityJump((count) => count + 1);
+  };
+
+  const searchTerm = stageSearch.trim().toLocaleLowerCase();
+  const searchMatches = useMemo(() => searchTerm
+    ? (journey.data?.stage.activities ?? []).filter(({ text }) => text?.toLocaleLowerCase().includes(searchTerm))
+    : [], [journey.data?.stage.activities, searchTerm]);
+  const searchMatchIndex = searchMatches.findIndex(({ id }) => id === selectedActivityId);
+  const moveSearch = (direction: -1 | 1): void => {
+    if (searchMatches.length === 0) return;
+    const index = searchMatchIndex < 0
+      ? (direction === 1 ? 0 : searchMatches.length - 1)
+      : (searchMatchIndex + direction + searchMatches.length) % searchMatches.length;
+    const match = searchMatches[index];
+    if (match) openReviewActivity(match.id);
+  };
 
   const inspectEvidence = useCallback((activityId: string): void => {
     setEvidenceSelection({ activityId });
@@ -401,6 +470,19 @@ export function JourneyPage(): React.ReactNode {
   }
 
   const detail = journey.data;
+  const copyActivityLink = (activity: ActivityDocument): void => {
+    const url = new URL(window.location.href);
+    url.search = new URLSearchParams({
+      revisionId: detail.revisionId,
+      interpretationId: detail.interpretationId,
+      activityId: activity.id
+    }).toString();
+    url.hash = "";
+    void navigator.clipboard.writeText(url.href).then(
+      () => showToast({ body: "Activity link copied", uniqueID: "activity-link-copied" }),
+      () => showToast({ body: "Could not copy activity link", uniqueID: "activity-link-copy-failed" })
+    );
+  };
   const maxPlayhead = Math.max(0, replay.frames.length - 1);
   const currentFrame = replay.frames[replay.index];
   const transportFrame = view === "replay" ? currentFrame : replay.frames.at(-1);
@@ -411,6 +493,7 @@ export function JourneyPage(): React.ReactNode {
   const selectedRevision = detail.revisions.find(({ id }) => id === detail.revisionId);
 
   const enterReplay = (): void => {
+    setWorkbenchPane("transcript");
     setView("replay");
     replay.restart();
     const first = replay.frames[0];
@@ -430,26 +513,48 @@ export function JourneyPage(): React.ReactNode {
     <main
       className="terminal-journey-page"
       data-source-agent={detail.summary.sourceAgent}
+      data-workbench-pane={workbenchPane}
       data-testid="terminal-replay-debugger"
     >
       <header className="terminal-session-commandbar">
-        <Link to="/" className="terminal-back" title="Back to Journey archive">←</Link>
-        <span className="terminal-agent-glyph">{sourceGlyph(detail.summary.sourceAgent)}</span>
+        <Link to="/" className="terminal-back" aria-label="Back to Journey archive" title="Back to Journey archive">
+          <span aria-hidden="true">←</span>
+        </Link>
+        <span className="terminal-agent-glyph" aria-hidden="true">{sourceGlyph(detail.summary.sourceAgent)}</span>
         <div className="terminal-session-title">
           <strong>{detail.summary.title ?? "Untitled journey"}</strong>
           <span>{sourceLabel(detail.summary.sourceAgent)} · {detail.interpretation.journey.models?.[0] ?? "model unknown"}</span>
         </div>
-        <label className="terminal-search">
-          <span>/</span>
+        <div className="terminal-search">
+          <span aria-hidden="true">/</span>
           <input
             value={stageSearch}
-            onChange={(event) => setStageSearch(event.target.value)}
+            onChange={(event) => {
+              setStageSearch(event.target.value);
+              setWorkbenchPane("transcript");
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              moveSearch(event.shiftKey ? -1 : 1);
+            }}
+            aria-label="Find in session"
             placeholder="find in session"
           />
-        </label>
+          {searchTerm && (
+            <div className="terminal-search-results">
+              <span role="status">
+                {searchMatchIndex >= 0 ? `${searchMatchIndex + 1} / ${searchMatches.length}`
+                  : `${searchMatches.length} ${searchMatches.length === 1 ? "match" : "matches"}`}
+              </span>
+              <button type="button" aria-label="Previous match" disabled={!searchMatches.length} onClick={() => moveSearch(-1)}>↑</button>
+              <button type="button" aria-label="Next match" disabled={!searchMatches.length} onClick={() => moveSearch(1)}>↓</button>
+            </div>
+          )}
+        </div>
         <label className="terminal-inline-select">
           renderer
-          <select value={renderer.manifest.id} onChange={(event) => selectRenderer(event.target.value)}>
+          <select aria-label="Renderer" value={renderer.manifest.id} onChange={(event) => selectRenderer(event.target.value)}>
             {renderers.map((candidate) => (
               <option
                 key={`${candidate.manifest.id}:${candidate.manifest.version}`}
@@ -478,8 +583,18 @@ export function JourneyPage(): React.ReactNode {
         </button>
       </header>
 
+      <nav className="terminal-panel-switch" aria-label="Workspace panels">
+        {([
+          ["transcript", "Transcript"], ["navigation", "Navigate"], ["inspector", "Inspector"]
+        ] as const).map(([pane, label]) => (
+          <button type="button" key={pane} aria-pressed={workbenchPane === pane}
+            aria-controls={`workbench-${pane}`} onClick={() => setWorkbenchPane(pane)}
+          >{label}</button>
+        ))}
+      </nav>
+
       <div className="terminal-workbench">
-        <aside className="terminal-navigation-rail">
+        <aside className="terminal-navigation-rail" id="workbench-navigation" aria-label="Journey navigation">
           <section className="terminal-rail-summary">
             <span>SESSION</span>
             <strong>{sourceLabel(detail.summary.sourceAgent)}</strong>
@@ -500,6 +615,11 @@ export function JourneyPage(): React.ReactNode {
             onSeek={seekActivity}
           />
 
+          <section className="terminal-bookmark-rail" aria-label="Bookmarks and notes">
+            <h2>BOOKMARKS &amp; NOTES <span>{bookmarks.length}</span></h2>
+            <BookmarkList bookmarks={bookmarks} onSeek={openReviewActivity} selectedActivityId={selectedActivityId} />
+          </section>
+
           <section className="terminal-history-selectors">
             <h2>HISTORY</h2>
             <label>
@@ -507,8 +627,9 @@ export function JourneyPage(): React.ReactNode {
               <select
                 value={detail.revisionId}
                 onChange={(event) => {
-                  setRevisionId(event.target.value);
-                  setInterpretationId(undefined);
+                  void navigate({
+                    to: "/journeys/$journeyId", params: { journeyId }, search: { revisionId: event.target.value }
+                  });
                 }}
               >
                 {detail.revisions.map((revision, index) => (
@@ -522,7 +643,11 @@ export function JourneyPage(): React.ReactNode {
               interpretation
               <select
                 value={detail.interpretationId}
-                onChange={(event) => setInterpretationId(event.target.value)}
+                onChange={(event) => void navigate({
+                  to: "/journeys/$journeyId",
+                  params: { journeyId },
+                  search: { revisionId: detail.revisionId, interpretationId: event.target.value }
+                })}
               >
                 {detail.interpretations.map((interpretation) => (
                   <option key={interpretation.id} value={interpretation.id}>
@@ -544,11 +669,11 @@ export function JourneyPage(): React.ReactNode {
           </section>
         </aside>
 
-        <section className="terminal-session-pane" aria-label="Terminal session replay">
+        <section className="terminal-session-pane" id="workbench-transcript" aria-label="Terminal session replay">
           <header className="terminal-pane-header">
             <span className={replay.playing ? "terminal-live-dot running" : "terminal-live-dot"} />
             <strong>{view === "replay" ? "REPLAY" : "REVIEW"}</strong>
-            <code>{detail.summary.workspace ?? "~"}</code>
+            <code className="terminal-native-path">{detail.summary.workspace ?? "~"}</code>
             <span>{detail.interpretation.journey.gitBranch ?? "no branch"}</span>
             <span>{selectedRevision?.identityConflict ? "⚠ identity conflict" : "source evidence"}</span>
             <span>{view === "replay"
@@ -578,6 +703,9 @@ export function JourneyPage(): React.ReactNode {
               ) : <span>no comparison</span>}
             </div>
           )}
+          {linkedActivityId && !activityById.has(linkedActivityId) && (
+            <div className="terminal-warning-line" role="status">Linked activity is unavailable in this interpretation.</div>
+          )}
           {rendererTree.error && (
             <div className="terminal-warning-line">
               ! renderer failed in QuickJS: {rendererTree.error.message}; neutral rendering active
@@ -585,79 +713,95 @@ export function JourneyPage(): React.ReactNode {
           )}
           <div className="terminal-stage-frame">
             {stage && (
-              <StageFrame
+              <JourneyStage
                 document={stage}
-                renderer={renderer}
-                rendererTree={rendererTree.fetchStatus === "fetching" ? undefined : rendererTree.data}
-                fixedHeight
+                renderer={searchTerm && rendererById(renderer.manifest.id) !== renderer
+                  ? rendererForSourceAgent(detail.summary.sourceAgent) : renderer}
+                rendererTree={rendererTree.fetchStatus === "fetching" || searchTerm ? undefined : rendererTree.data}
                 onIntent={handleIntent}
+                activityJump={activityJump}
               />
             )}
           </div>
         </section>
 
-        <aside className="terminal-activity-inspector">
-          <ActivityDetails
-            activity={selectedActivity}
-            turnBoundaryProvenance={selectedTurn?.boundaryProvenance}
-            onEvidence={inspectEvidence}
-            onAnnotate={setAnnotationActivity}
-          />
-
-          <section className="terminal-session-actions">
-            <h2>SESSION</h2>
-            <button onClick={() => setShowCoverage(true)}>coverage / fidelity</button>
-            <button onClick={() => setShowOverlay(true)}>review overlay</button>
-            <button
-              onClick={() => reinterpret.mutate()}
-              disabled={reinterpret.isPending}
-            >
-              {reinterpret.isPending ? "interpreting…" : "reinterpret"}
-            </button>
-            {(detail.revisions.length > 1 || detail.interpretations.length > 1) && (
-              <button onClick={() => setShowComparison((value) => !value)}>compare history</button>
-            )}
-            <button
-              onClick={() => void confirmation.confirm({
-                title: "Export an unencrypted Journey Package?",
-                description: "The lossless package may contain credentials, private source code, and exact Source Evidence.",
-                actionLabel: "Export package"
-              }).then((confirmed) => {
-                if (confirmed) void api.exportJourneyPackage(journeyId).then(saveDownload);
-              })}
-            >
-              export package
-            </button>
-            <button onClick={() => setShowVideoExport(true)}>
-              export mp4
-            </button>
-            <button onClick={() => setShowHtmlExport(true)}>
-              export html
-            </button>
-            <details>
-              <summary>destructive actions</summary>
+        <aside className="terminal-activity-inspector" id="workbench-inspector" aria-label="Activity inspector">
+          <div className="terminal-inspector-switch" role="group" aria-label="Inspector view">
+            <button type="button" aria-controls="inspector-activity" aria-pressed={inspectorPane === "activity"}
+              onClick={() => setInspectorPane("activity")}>Activity</button>
+            <button type="button" aria-controls="inspector-tools" aria-pressed={inspectorPane === "tools"}
+              onClick={() => setInspectorPane("tools")}>Journey tools</button>
+          </div>
+          <div id="inspector-activity" hidden={inspectorPane !== "activity"}>
+            <ActivityDetails
+              activity={selectedActivity}
+              turnBoundaryProvenance={selectedTurn?.boundaryProvenance}
+              onEvidence={inspectEvidence}
+              onAnnotate={setAnnotationActivity}
+              onCopyLink={copyActivityLink}
+            />
+          </div>
+          <div id="inspector-tools" hidden={inspectorPane !== "tools"}>
+            <section className="terminal-session-actions" aria-label="Review and history">
+              <h2>Review and history</h2>
+              <button onClick={() => setShowCoverage(true)}>coverage / fidelity</button>
+              <button onClick={() => setShowOverlay(true)}>review overlay</button>
               <button
-                className="terminal-danger"
-                onClick={() => void confirmation.confirm({
-                  title: "Delete this Journey?",
-                  description: "The archived Journey will be removed. A future scan may rediscover it.",
-                  actionLabel: "Delete Journey"
-                }).then((confirmed) => { if (confirmed) deleteJourney.mutate(false); })}
+                onClick={() => reinterpret.mutate()}
+                disabled={reinterpret.isPending}
               >
-                delete only
+                {reinterpret.isPending ? "interpreting…" : "reinterpret"}
               </button>
+              {(detail.revisions.length > 1 || detail.interpretations.length > 1) && (
+                <button onClick={() => setShowComparison((value) => !value)}>compare history</button>
+              )}
+            </section>
+            <section className="terminal-session-actions" aria-label="Export">
+              <h2>Export</h2>
               <button
-                className="terminal-danger"
                 onClick={() => void confirmation.confirm({
-                  title: "Delete and exclude this Journey?",
-                  description: "The Journey will be removed and its Native Session Identity excluded from future capture until you reverse the exclusion.",
-                  actionLabel: "Delete and exclude"
-                }).then((confirmed) => { if (confirmed) deleteJourney.mutate(true); })}
+                  title: "Export an unencrypted Journey Package?",
+                  description: "The lossless package may contain credentials, private source code, and exact Source Evidence.",
+                  actionLabel: "Export package"
+                }).then((confirmed) => {
+                  if (confirmed) void api.exportJourneyPackage(journeyId).then(saveDownload);
+                })}
               >
-                delete + exclude
+                export package
               </button>
-            </details>
-          </section>
+              <button onClick={() => setShowVideoExport(true)}>
+                export mp4
+              </button>
+              <button onClick={() => setShowHtmlExport(true)}>
+                export html
+              </button>
+            </section>
+            <section className="terminal-session-actions" aria-label="Delete Journey">
+              <details>
+                <summary>destructive actions</summary>
+                <button
+                  className="terminal-danger"
+                  onClick={() => void confirmation.confirm({
+                    title: "Delete this Journey?",
+                    description: "The archived Journey will be removed. A future scan may rediscover it.",
+                    actionLabel: "Delete Journey"
+                  }).then((confirmed) => { if (confirmed) deleteJourney.mutate(false); })}
+                >
+                  delete only
+                </button>
+                <button
+                  className="terminal-danger"
+                  onClick={() => void confirmation.confirm({
+                    title: "Delete and exclude this Journey?",
+                    description: "The Journey will be removed and its Native Session Identity excluded from future capture until you reverse the exclusion.",
+                    actionLabel: "Delete and exclude"
+                  }).then((confirmed) => { if (confirmed) deleteJourney.mutate(true); })}
+                >
+                  delete + exclude
+                </button>
+              </details>
+            </section>
+          </div>
         </aside>
       </div>
 
@@ -679,6 +823,7 @@ export function JourneyPage(): React.ReactNode {
           </div>
           <button
             className="terminal-play"
+            aria-label={replay.playing ? "Pause replay" : "Play replay"}
             disabled={view !== "replay" || !replay.canAutoPlay}
             title={replay.canAutoPlay
               ? streamMode === "simulated"
@@ -692,6 +837,7 @@ export function JourneyPage(): React.ReactNode {
             {replay.playing ? "Ⅱ" : "▶"}
           </button>
           <button
+            aria-label="Previous replay frame"
             disabled={view !== "replay"}
             onClick={() => replay.setIndex(Math.max(0, replay.index - 1))}
           >
@@ -710,6 +856,7 @@ export function JourneyPage(): React.ReactNode {
             }}
           />
           <button
+            aria-label="Next replay frame"
             disabled={view !== "replay"}
             onClick={() => replay.setIndex(Math.min(maxPlayhead, replay.index + 1))}
           >
@@ -724,67 +871,69 @@ export function JourneyPage(): React.ReactNode {
             />
           )}
           <span>{view === "replay" ? replay.index + 1 : replay.frames.length}/{replay.frames.length}</span>
-          <select
-            aria-label="Content streaming"
-            value={streamMode}
-            onChange={(event) => {
-              setView("replay");
-              setStreamMode(event.target.value as ReplayStreamMode);
-            }}
-          >
-            <option value="events">event steps</option>
-            <option value="recorded" disabled={!detail.stage.fidelity.deliveryTraces}>
-              recorded stream{detail.stage.fidelity.deliveryTraces ? "" : " · unavailable"}
-            </option>
-            <option value="simulated">simulated TUI stream</option>
-          </select>
-          <select
-            aria-label="Prompt playback"
-            value={simulatePromptTyping ? "simulated" : "instant"}
-            onChange={(event) => {
-              setView("replay");
-              setSimulatePromptTyping(event.target.value === "simulated");
-            }}
-          >
-            <option value="instant">prompt · instant</option>
-            <option value="simulated">prompt · simulated typing/paste</option>
-          </select>
-          {simulatePromptTyping && (
+          <div className="terminal-playback-options">
             <select
-              aria-label="Typing speed"
-              value={replay.typingSpeed}
-              onChange={(event) => replay.setTypingSpeed(Number(event.target.value))}
+              aria-label="Content streaming"
+              value={streamMode}
+              onChange={(event) => {
+                setView("replay");
+                setStreamMode(event.target.value as ReplayStreamMode);
+              }}
             >
-              <option value={0.5}>typing · slow</option>
-              <option value={1}>typing · normal</option>
-              <option value={2}>typing · fast</option>
-              <option value={4}>typing · very fast</option>
+              <option value="events">event steps</option>
+              <option value="recorded" disabled={!detail.stage.fidelity.deliveryTraces}>
+                recorded stream{detail.stage.fidelity.deliveryTraces ? "" : " · unavailable"}
+              </option>
+              <option value="simulated">simulated TUI stream</option>
             </select>
-          )}
-          {streamMode !== "events" && (
             <select
-              aria-label="Streaming speed"
-              value={replay.streamingSpeed}
-              onChange={(event) => replay.setStreamingSpeed(Number(event.target.value))}
+              aria-label="Prompt playback"
+              value={simulatePromptTyping ? "simulated" : "instant"}
+              onChange={(event) => {
+                setView("replay");
+                setSimulatePromptTyping(event.target.value === "simulated");
+              }}
             >
-              <option value={0.5}>stream 0.5×</option>
-              <option value={1}>stream 1×</option>
-              <option value={2}>stream 2×</option>
-              <option value={4}>stream 4×</option>
-              <option value={8}>stream 8×</option>
-              <option value={16}>stream 16×</option>
+              <option value="instant">prompt · instant</option>
+              <option value="simulated">prompt · simulated typing/paste</option>
             </select>
-          )}
-          <select
-            aria-label="Replay speed"
-            value={replay.speed}
-            onChange={(event) => replay.setSpeed(Number(event.target.value))}
-          >
-            <option value={0.5}>timeline 0.5×</option>
-            <option value={1}>timeline 1×</option>
-            <option value={2}>timeline 2×</option>
-            <option value={4}>timeline 4×</option>
-          </select>
+            {simulatePromptTyping && (
+              <select
+                aria-label="Typing speed"
+                value={replay.typingSpeed}
+                onChange={(event) => replay.setTypingSpeed(Number(event.target.value))}
+              >
+                <option value={0.5}>typing · slow</option>
+                <option value={1}>typing · normal</option>
+                <option value={2}>typing · fast</option>
+                <option value={4}>typing · very fast</option>
+              </select>
+            )}
+            {streamMode !== "events" && (
+              <select
+                aria-label="Streaming speed"
+                value={replay.streamingSpeed}
+                onChange={(event) => replay.setStreamingSpeed(Number(event.target.value))}
+              >
+                <option value={0.5}>stream 0.5×</option>
+                <option value={1}>stream 1×</option>
+                <option value={2}>stream 2×</option>
+                <option value={4}>stream 4×</option>
+                <option value={8}>stream 8×</option>
+                <option value={16}>stream 16×</option>
+              </select>
+            )}
+            <select
+              aria-label="Replay speed"
+              value={replay.speed}
+              onChange={(event) => replay.setSpeed(Number(event.target.value))}
+            >
+              <option value={0.5}>timeline 0.5×</option>
+              <option value={1}>timeline 1×</option>
+              <option value={2}>timeline 2×</option>
+              <option value={4}>timeline 4×</option>
+            </select>
+          </div>
           <small>
             {transportFrame?.simulatedInputPaste
               ? "SIMULATED prompt paste"
@@ -806,12 +955,6 @@ export function JourneyPage(): React.ReactNode {
               : ""}
             {transportFrame?.idleGapCompressed ? " · idle compressed" : ""}
           </small>
-          <div className="terminal-native-context">
-            <span className="terminal-native-user">local@agentjourney:</span>
-            <span className="terminal-native-path">{detail.summary.workspace ?? "~"}</span>
-            <span className="terminal-native-branch">({detail.interpretation.journey.gitBranch ?? "no branch"})</span>
-            <span className="terminal-native-model">{detail.interpretation.journey.models?.[0] ?? "model unknown"}</span>
-          </div>
         </div>
         <ReplayTimeline
           frames={replay.frames}

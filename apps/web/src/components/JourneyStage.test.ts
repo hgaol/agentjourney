@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StageDocument } from "@agentjourney/contracts";
-import { STAGE_SCRIPT, projectStageDocument } from "@agentjourney/portability";
+import { STAGE_FACTORY_SOURCE, projectStageDocument } from "@agentjourney/portability";
 
 function stage(): StageDocument {
   return {
@@ -50,8 +50,8 @@ function stage(): StageDocument {
 }
 
 describe("projectStageDocument", () => {
-  it("keeps the trusted iframe renderer script syntactically valid", () => {
-    expect(() => new Function(STAGE_SCRIPT)).not.toThrow();
+  it("keeps the standalone stage factory syntactically valid", () => {
+    expect(() => new Function(STAGE_FACTORY_SOURCE)).not.toThrow();
   });
 
   it("keeps a simulated human draft in the composer until its submitted frame", () => {

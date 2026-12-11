@@ -1,6 +1,10 @@
-export { renderPresentationHtml } from "./presentation-html.js";
+export { createPresentationData, mountPresentation, renderPresentationDocument, renderPresentationHtml, type PresentationData } from "./presentation-html.js";
 export {
-  STAGE_SCRIPT,
-  buildStageSource,
+  STAGE_FACTORY_SOURCE,
+  buildNativeStageCss,
+  buildVideoStageDocument,
+  mountStageSurface,
+  safeStagePackageCss,
   projectStageDocument
 } from "./interactive-stage.js";
+export { createStageRenderer } from "./stage-renderer.js";

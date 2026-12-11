@@ -1,3 +1,4 @@
+import type { PresentationData } from "@agentjourney/portability";
 import type {
   ArchiveVerificationDocument,
   CaptureCommitResultDocument,
@@ -217,7 +218,7 @@ export const api = {
   }),
   exportJourneyPackage: (journeyId: string) => download(`/api/v1/journeys/${encodeURIComponent(journeyId)}/export/package`),
   exportPresentation: (journeyId: string, rendererId: string, selection: { revisionId?: string; interpretationId?: string; reveal?: boolean }) =>
-    download(`/api/v1/journeys/${encodeURIComponent(journeyId)}/export/html${queryString({ rendererId, ...selection })}`),
+    request<{ fileName: string; presentation: PresentationData }>(`/api/v1/journeys/${encodeURIComponent(journeyId)}/export/html${queryString({ rendererId, ...selection, format: "data" })}`),
   exportReplayVideo: (journeyId: string, options: ReplayVideoExportOptionsDocument) =>
     download(`/api/v1/journeys/${encodeURIComponent(journeyId)}/export/mp4`, {
       method: "POST",

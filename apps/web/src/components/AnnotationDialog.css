@@ -5,13 +5,13 @@
 
 .agentjourney-astryx-annotation-activity {
   padding: 12px;
-  border: 1px solid #35404a;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #0c1013;
+  background: var(--panel-2);
 }
 
 .agentjourney-astryx-annotation-activity span {
-  color: #7dd3fc;
+  color: var(--accent);
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -20,7 +20,7 @@
 
 .agentjourney-astryx-annotation-activity p {
   margin: 6px 0 0;
-  color: #8d98a3;
+  color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
 }

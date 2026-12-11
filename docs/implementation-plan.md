@@ -38,9 +38,9 @@ All defined milestones are implemented and verified. Follow-up work should be dr
 - [x] provenance-aware evidenced and inferred Turns
 - [x] selectable event-step, evidenced Recorded Streaming, and explicitly Simulated TUI Streaming modes
 - [x] independent 0.5×–16× Streaming Speed and Timeline Speed controls
-- [x] explicitly labeled composer-first Simulated Prompt Typing, bounded large-input paste presentation, independent 0.5×–4× Typing Speed, deadline scheduling, draft-only iframe updates, and visual submission
+- [x] explicitly labeled composer-first Simulated Prompt Typing, bounded large-input paste presentation, independent 0.5×–4× Typing Speed, deadline scheduling, draft-only Stage updates, and visual submission
 - [x] Delivery Trace capture and chunk-level Replay frames
-- [x] deadline-stable typing/streaming cadence with incremental iframe updates, suffix-duration planning, and Activity-level timeline markers for large Journeys
+- [x] deadline-stable typing/streaming cadence with incremental Stage updates, suffix-duration planning, and Activity-level timeline markers for large Journeys
 - [x] Agent Thread preservation and multi-lane timeline
 - [x] dynamic Fork lineage resolution
 - [x] timed playhead, scrubbing, speed, and explicit idle-gap compression
@@ -55,7 +55,7 @@ All defined milestones are implemented and verified. Follow-up work should be dr
 - [x] inert, integrity-checked `.agentjourney-plugin` package loader
 - [x] semantic interface compatibility negotiation
 - [x] third-party Style Pack and executable Renderer Plugin installation
-- [x] capability-free QuickJS renderer execution, validated declarative trees, opaque-origin iframe rendering, CSS confinement, and typed intents
+- [x] capability-free QuickJS renderer execution, validated declarative trees, Shadow DOM rendering, restricted package CSS, and typed intents
 - [x] package-local raster assets with bounded size and safe data URLs
 - [x] restricted QuickJS Source Adapter runtime without Node, filesystem, process, environment, or network globals
 - [x] separately approved Source Roots for installed adapters

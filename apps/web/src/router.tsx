@@ -28,14 +28,11 @@ function Shell(): React.ReactNode {
     <div className="app-shell">
       <header className="app-header">
         <Link to="/" className="brand">
-          <span className="brand-orbit">AJ</span>
-          <span>
-            <strong>AgentJourney</strong>
-            <small>forensic replay platform</small>
-          </span>
+          <span className="brand-orbit" aria-hidden="true"><i /><i /><i /></span>
+          <strong>AgentJourney</strong>
         </Link>
-        <nav>
-          <Link to="/" activeProps={{ className: "active" }}>Journeys</Link>
+        <nav aria-label="Main navigation">
+          <Link to="/" activeOptions={{ exact: true }} activeProps={{ className: "active" }}>Journeys</Link>
           <Link to="/sources" activeProps={{ className: "active" }}>Sources</Link>
           <Link to="/settings" activeProps={{ className: "active" }}>Settings</Link>
         </nav>
@@ -59,6 +56,11 @@ const sourcesRoute = createRoute({
 const journeyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/journeys/$journeyId",
+  validateSearch: (search: Record<string, unknown>): { revisionId?: string; interpretationId?: string; activityId?: string } => ({
+    ...(typeof search.revisionId === "string" && search.revisionId ? { revisionId: search.revisionId } : {}),
+    ...(typeof search.interpretationId === "string" && search.interpretationId ? { interpretationId: search.interpretationId } : {}),
+    ...(typeof search.activityId === "string" && search.activityId ? { activityId: search.activityId } : {})
+  }),
   component: () => lazyRoute(<JourneyPage />)
 });
 const settingsRoute = createRoute({

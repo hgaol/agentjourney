@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { mountPresentation, renderPresentationDocument, type PresentationData } from "@agentjourney/portability";
+import { useEffect, useRef, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -16,7 +17,7 @@ export interface HtmlRendererChoice {
 }
 
 interface GeneratedPresentation {
-  blob: Blob;
+  presentation: PresentationData;
   fileName: string;
 }
 
@@ -30,17 +31,15 @@ export function HtmlExportDialog(props: {
   const [rendererId, setRendererId] = useState(props.rendererId);
   const [reveal, setReveal] = useState(props.reveal);
   const [generated, setGenerated] = useState<GeneratedPresentation>();
-  const [previewUrl, setPreviewUrl] = useState<string>();
+  const previewRef = useRef<HTMLDivElement>(null);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string>();
 
-  useEffect(() => () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-  }, [previewUrl]);
+  useEffect(() => {
+    if (generated && previewRef.current) return mountPresentation(previewRef.current, generated.presentation);
+  }, [generated]);
 
   const clearGenerated = (): void => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(undefined);
     setGenerated(undefined);
     setError(undefined);
   };
@@ -49,9 +48,7 @@ export function HtmlExportDialog(props: {
     setError(undefined);
     try {
       const result = await props.onGenerate(rendererId, reveal);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
       setGenerated(result);
-      setPreviewUrl(URL.createObjectURL(result.blob));
       return result;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "HTML export failed");
@@ -62,7 +59,10 @@ export function HtmlExportDialog(props: {
   };
   const download = async (): Promise<void> => {
     const result = generated ?? await generate();
-    if (result) saveDownload(result);
+    if (result) saveDownload({
+      fileName: result.fileName,
+      blob: new Blob([renderPresentationDocument(result.presentation)], { type: "text/html;charset=utf-8" })
+    });
   };
   const requestClose = (isOpen: boolean): void => {
     if (!isOpen && !generating) props.onClose();
@@ -102,6 +102,7 @@ export function HtmlExportDialog(props: {
                   label: `${renderer.name}${renderer.stylePack ? "" : " (plugin code excluded)"}`,
                   disabled: !renderer.stylePack
                 }))}
+                isDisabled={generating}
                 width="100%"
               />
               <CheckboxInput
@@ -111,6 +112,7 @@ export function HtmlExportDialog(props: {
                   setReveal(value);
                   clearGenerated();
                 }}
+                isDisabled={generating}
                 width="100%"
               />
               {reveal && (
@@ -131,17 +133,11 @@ export function HtmlExportDialog(props: {
               <Button label="Generate preview" variant="secondary" onClick={() => void generate()} isLoading={generating} isDisabled={generating} width="100%" />
             </aside>
             <section className="agentjourney-html-export-preview" aria-label="Interactive HTML preview">
-              {previewUrl ? (
-                <iframe
-                  title="Interactive HTML export preview"
-                  src={previewUrl}
-                  sandbox="allow-scripts"
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
+              {generated ? (
+                <div className="agentjourney-presentation" ref={previewRef} />              ) : (
                 <EmptyState
                   title="Preview not generated"
-                  description="Generate the self-contained file to inspect its exact downloadable bytes."
+                  description="Generate the presentation to review it before downloading."
                   isCompact
                 />
               )}

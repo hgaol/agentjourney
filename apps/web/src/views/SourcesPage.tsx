@@ -143,13 +143,17 @@ export function SourcesPage(): React.ReactNode {
 
   return (
     <main className="page sources-page">
-      <p className="eyebrow">Passive capture</p>
-      <h1>Source Roots</h1>
-      <p className="lede narrow">AgentJourney never launches or modifies an agent. Approving a root permits read-only discovery; manual scan is the default.</p>
+      <header className="page-heading">
+        <h1>Source Roots</h1>
+        <p className="lede narrow">Approve a folder for read-only discovery, or import native session files directly.</p>
+      </header>
       <div className="source-custody-banner"><Banner status="info" title="Local custody" description="Raw files are copied byte-for-byte into an unencrypted local archive only after you capture them." collapsible={false} /></div>
       {error && <Banner status="error" title="Source operation needs attention" description={error} collapsible={false} />}
-      <section className="raw-import-panel">
-        <div className="raw-import-copy"><strong>Import native raw files</strong><span>Select one or more source files, or an agent session directory. Exact bytes are preserved before interpretation.</span></div>
+      <section className="raw-import-panel" aria-labelledby="native-import-title">
+        <div className="raw-import-copy">
+          <h2 id="native-import-title">Import native files</h2>
+          <p>Select session files or an entire directory.</p>
+        </div>
         <Selector
           label="Source agent"
           isLabelHidden
@@ -182,7 +186,13 @@ export function SourcesPage(): React.ReactNode {
         />
         {rawImport.isPending && <small>Preserving and interpreting files…</small>}
       </section>
-      <section className="source-list">
+      <section className="source-list" aria-labelledby="connected-sources-title">
+        <div className="section-title">
+          <h2 id="connected-sources-title">Agent sources</h2>
+          {sources.data && <span>{sources.data.filter(({ approved }) => approved).length} approved</span>}
+        </div>
+        {sources.isLoading && <div className="loading">Checking source roots…</div>}
+        {sources.error && <Banner status="error" title="Sources unavailable" description={sources.error.message} collapsible={false} />}
         {sources.data?.map((source) => {
           const found = discoveries[source.sourceAgent];
           const selected = selectedBySource[source.sourceAgent] ?? [];

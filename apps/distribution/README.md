@@ -7,13 +7,13 @@ AgentJourney is a local-first platform for preserving, finding, reviewing, repla
 - Node.js 22.19 or newer
 - macOS, Linux, native Windows, or WSL
 
-## Try the prerelease
+## Run AgentJourney
 
 ```bash
-npx --yes agentjourney@next
+npx --yes agentjourney
 ```
 
-For regular use after a stable release:
+To install globally:
 
 ```bash
 npm install --global agentjourney

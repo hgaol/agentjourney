@@ -6,7 +6,14 @@ import {
 } from "@agentjourney/activity-graph";
 import type { StageDocument } from "@agentjourney/contracts";
 import type { RendererPlugin } from "@agentjourney/plugin-sdk";
-import { buildStageSource } from "./interactive-stage.js";
+import {
+  buildNativeStageCss,
+  mountStageSurface,
+  projectStageDocument,
+  safeStagePackageCss,
+  STAGE_FACTORY_SOURCE
+} from "./interactive-stage.js";
+import { createStageRenderer } from "./stage-renderer.js";
 
 function escapeHtml(value: unknown): string {
   return String(value)
@@ -51,19 +58,87 @@ function replayPlans(stage: StageDocument): Record<string, ExportReplayPlan> {
   return plans;
 }
 
-export function renderPresentationHtml(stage: StageDocument, renderer: RendererPlugin): string {
-  const { javascript: _javascript, ...inertRenderer } = renderer;
-  const stageSource = buildStageSource({ ...inertRenderer, css: safeCss(renderer.css) });
-  const plans = replayPlans(stage);
-  const recordedAvailable = stage.fidelity.deliveryTraces;
+export interface PresentationData {
+  stage: StageDocument;
+  rendererName: string;
+  stageCss: string;
+  packageCss: string;
+  replayPlans: Record<string, ExportReplayPlan>;
+}
+
+export function createPresentationData(stage: StageDocument, renderer: RendererPlugin, bundled = false): PresentationData {
+  return {
+    stage,
+    rendererName: renderer.manifest.displayName,
+    stageCss: buildNativeStageCss(bundled ? renderer.css : ""),
+    packageCss: bundled ? "" : safeCss(renderer.css),
+    replayPlans: replayPlans(stage)
+  };
+}
+
+const SHELL_CSS = `
+.presentation-shell {
+  color-scheme: light;
+  --paper: #f6f5ee;
+  --panel: #fffef9;
+  --line: #d4dbd1;
+  --ink: #1a302a;
+  --muted: #53675e;
+  --accent: #255e4c;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 8px;
+  gap: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 12px/1.4 system-ui, sans-serif;
+}
+.presentation-shell, .presentation-shell * { box-sizing: border-box; }
+.export-head, .transport {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.export-head { flex-wrap: wrap; min-height: 39px; }
+.export-head strong { min-width: 8ch; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export-head code { color: var(--accent); font-weight: 700; }
+.export-head .spacer { flex: 1; }
+.badge { padding: 3px 5px; border-radius: 4px; background: #deeee1; color: #245643; font-size: 10px; }
+.badge.unsafe { background: #f3dcd5; color: #91392f; }
+.stage-wrap { min-height: 0; overflow: hidden; border: 1px solid #444a4d; border-radius: 7px; background: #292c33; }
+.stage-wrap > [role=region] { display: block; width: 100%; height: 100%; }
+.transport { flex-wrap: wrap; max-height: 40dvh; overflow: auto; }
+.transport button, .transport select { flex: none; padding: 4px 6px; min-height: 27px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--ink); font: inherit; font-size: 11px; }
+.transport button { cursor: pointer; }
+.transport button:hover:not(:disabled), .transport button.active { border-color: #aac5b1; background: #deeee1; color: var(--accent); }
+.transport button:disabled, .transport select:disabled { opacity: .5; cursor: default; }
+.transport input[type=range] { min-width: 85px; flex: 1 1 110px; accent-color: var(--accent); }
+.transport output { min-width: 36px; color: var(--accent); font: 10px ui-monospace, monospace; }
+.transport small, .transport label { color: var(--muted); font-size: 10px; }
+.transport label { display: flex; align-items: center; gap: 4px; }
+.hidden { display: none !important; }
+@media (max-width: 530px) {
+  .presentation-shell { padding: 5px; }
+  .export-head .spacer { display: none; }
+  .export-head strong { max-width: 68%; }
+}
+`;
+
+function presentationMarkup(data: PresentationData): string {
+  const { stage } = data;
   const title = stage.title ?? "Untitled Journey";
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; media-src 'none'; frame-src 'self' data: blob:; child-src 'self' data: blob:; object-src 'none'; form-action 'none'; base-uri 'none';"><title>${escapeHtml(title)}</title>
-<style>
-:root{color-scheme:dark;--bg:#090b0c;--panel:#101315;--panel2:#171b1e;--line:#293036;--text:#e8ebed;--dim:#89939a;--accent:#8abeb7;--warning:#fbbf24}*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--text);font:12px/1.4 ui-monospace,"SFMono-Regular",Cascadia Code,Consolas,monospace}body{display:grid;grid-template-rows:44px minmax(0,1fr) auto}.export-head{display:flex;min-width:0;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--panel)}.export-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.export-head code{color:var(--accent);font-size:10px}.export-head .spacer{flex:1}.badge{padding:4px 6px;border:1px solid #285a49;border-radius:2px;background:#10231c;color:#6ee7b7;font-size:9px}.badge.unsafe{border-color:#773b43;background:#28161a;color:#fca5a5}.stage-wrap{min-height:0;background:#292c33}.stage-wrap iframe{display:block;width:100%;height:100%;border:0;background:#292c33}.transport{display:flex;min-width:0;align-items:center;gap:6px;overflow-x:auto;padding:8px 10px;border-top:1px solid var(--line);background:var(--panel)}button,select{flex:none;border:1px solid var(--line);border-radius:2px;background:var(--panel2);color:var(--dim);padding:6px 8px;font:inherit}button{cursor:pointer}button:hover:not(:disabled),button.active{border-color:var(--accent);color:var(--text)}button:disabled,select:disabled{opacity:.4;cursor:not-allowed}.transport input[type=range]{min-width:130px;flex:1;accent-color:var(--accent)}.transport output{min-width:72px;color:var(--accent);font-size:10px}.transport small{min-width:180px;color:var(--dim);font-size:9px;text-align:right}.transport label{display:flex;align-items:center;gap:4px;color:var(--dim);font-size:9px}.hidden{display:none!important}@media(max-width:760px){body{grid-template-rows:auto minmax(0,1fr) auto}.export-head{min-height:44px;flex-wrap:wrap;padding:7px 10px}.export-head .spacer{display:none}.transport{flex-wrap:wrap}.transport input[type=range]{order:20;flex-basis:100%}.transport small{min-width:0;flex:1;text-align:left}}
-</style></head><body>
-<header class="export-head"><code>AgentJourney</code><strong>${escapeHtml(title)}</strong><span class="spacer"></span><span>${escapeHtml(renderer.manifest.displayName)}</span><span class="badge${stage.presentation.redacted ? "" : " unsafe"}">${stage.presentation.redacted ? "Presentation redaction enabled" : "UNREDACTED EXPORT"}</span></header>
-<main class="stage-wrap"><iframe id="agentjourney-export-stage" title="${escapeHtml(renderer.manifest.displayName)} Journey Stage" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe></main>
+  const recordedAvailable = stage.fidelity.deliveryTraces;
+  return `<style>${SHELL_CSS}</style><div class="presentation-shell" data-export-ready="true">
+<header class="export-head"><code>AgentJourney</code><strong>${escapeHtml(title)}</strong><span class="spacer"></span><span>${escapeHtml(data.rendererName)}</span><span class="badge${stage.presentation.redacted ? "" : " unsafe"}">${stage.presentation.redacted ? "Presentation redaction enabled" : "UNREDACTED EXPORT"}</span></header>
+<div class="stage-wrap"><div id="agentjourney-export-stage" role="region" aria-label="${escapeHtml(data.rendererName)} Journey Stage"></div></div>
 <footer class="transport">
 <button id="review" class="active">Review</button><button id="replay">Replay</button><button id="pause" disabled>Ⅱ</button>
 <input id="range" aria-label="Replay playhead" type="range" min="0" max="0" value="0"><output id="count">Review</output>
@@ -74,33 +149,241 @@ export function renderPresentationHtml(stage: StageDocument, renderer: RendererP
 <label id="typing-speed-wrap">typing <select id="typing-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
 <small id="fidelity">full Review</small>
 </footer>
-<script>
-const stageDocument=${scriptJson(stage)};
-const replayPlans=${scriptJson(plans)};
-const stageSource=${scriptJson(stageSource)};
-const frame=document.getElementById('agentjourney-export-stage');
-const reviewButton=document.getElementById('review'),replayButton=document.getElementById('replay'),pauseButton=document.getElementById('pause'),range=document.getElementById('range'),count=document.getElementById('count'),stream=document.getElementById('stream'),promptMode=document.getElementById('prompt'),timelineSpeed=document.getElementById('timeline-speed'),streamSpeed=document.getElementById('stream-speed'),typingSpeed=document.getElementById('typing-speed'),streamSpeedWrap=document.getElementById('stream-speed-wrap'),typingSpeedWrap=document.getElementById('typing-speed-wrap'),fidelity=document.getElementById('fidelity');
-let port,index=0,playing=false,reviewing=true,timer,presentedAt=0,lastFrame;
-function key(){return stream.value+':'+promptMode.value}
-function plan(){return replayPlans[key()]||{frames:[],canAutoPlay:false}}
-function currentFrame(){return plan().frames[index]}
-function inputDraft(value){if(value.simulatedInputTextLength===undefined)return undefined;const activity=stageDocument.activities.find(item=>item.id===value.activityId);if(!activity||typeof activity.text!=='string')return undefined;return{activityId:activity.id,text:[...activity.text].slice(0,value.simulatedInputTextLength).join('')}}
-function documentAt(value){const draft=inputDraft(value);return{...stageDocument,presentation:{...stageDocument.presentation,view:'replay',streamMode:stream.value,playheadActivityId:value.activityId,...(value.deliveryChunkIndex!==undefined?{playheadDeliveryChunk:value.deliveryChunkIndex}:{}),...(value.simulatedTextLength!==undefined?{playheadSimulatedTextLength:value.simulatedTextLength}:{}),...(draft?{simulatedInputDraft:draft}:{})}}}
-function sendDocument(documentValue){lastFrame=undefined;port?.postMessage({type:'render',document:documentValue})}
-function streamedText(value){const activity=stageDocument.activities.find(item=>item.id===value.activityId);if(!activity)return'';if(value.simulatedTextLength!==undefined&&typeof activity.text==='string')return[...activity.text].slice(0,value.simulatedTextLength).join('');if(value.deliveryChunkIndex!==undefined&&activity.deliveryTrace)return activity.deliveryTrace.slice(0,value.deliveryChunkIndex+1).map(chunk=>chunk.text).join('');return activity.text||''}
-function sendFrame(value){const previous=lastFrame,draft=inputDraft(value);if(previous&&previous.activityId===value.activityId){if(draft&&previous.simulatedInputTextLength!==undefined){port?.postMessage({type:'input-draft',activityId:draft.activityId,text:draft.text});lastFrame=value;return}const response=value.simulatedTextLength!==undefined||value.deliveryChunkIndex!==undefined;const previousResponse=previous.simulatedTextLength!==undefined||previous.deliveryChunkIndex!==undefined;if(response&&previousResponse){port?.postMessage({type:'activity-text',activityId:value.activityId,text:streamedText(value)});lastFrame=value;return}}port?.postMessage({type:'render',document:documentAt(value)});lastFrame=value}
-function frameLabel(value){if(!value)return'manual';if(value.simulatedInputPaste)return'SIMULATED prompt paste';if(value.simulatedInputTextLength!==undefined)return'SIMULATED prompt typing';if(value.streamSource==='simulated')return'SIMULATED cadence';if(value.deliveryChunkIndex!==undefined)return'recorded chunk '+(value.deliveryChunkIndex+1);if(value.timing==='evidenced')return'evidenced timestamp';if(value.timing==='source-order')return'untimed · source-order placement';return'manual step'}
-function updateControls(){const activePlan=plan(),value=currentFrame();range.max=String(Math.max(0,activePlan.frames.length-1));range.value=String(Math.min(index,Math.max(0,activePlan.frames.length-1)));count.textContent=reviewing?'Review':(activePlan.frames.length?index+1:0)+'/'+activePlan.frames.length;fidelity.textContent=reviewing?'full Review':frameLabel(value);reviewButton.classList.toggle('active',reviewing);replayButton.classList.toggle('active',!reviewing);replayButton.disabled=!activePlan.canAutoPlay;pauseButton.disabled=reviewing||!activePlan.canAutoPlay;pauseButton.textContent=playing?'Ⅱ':'▶';streamSpeedWrap.classList.toggle('hidden',stream.value==='events');typingSpeedWrap.classList.toggle('hidden',promptMode.value==='instant')}
-function showReview(){stop();reviewing=true;index=Math.max(0,plan().frames.length-1);sendDocument({...stageDocument,presentation:{...stageDocument.presentation,view:'review',streamMode:stream.value}});updateControls()}
-function showFrame(nextIndex){const frames=plan().frames;if(!frames.length)return;reviewing=false;index=Math.max(0,Math.min(nextIndex,frames.length-1));sendFrame(frames[index]);updateControls()}
-function delay(current,next){const within=current.activityId===next.activityId&&(next.streamSource==='recorded'||next.streamSource==='simulated');const promptFrame=within&&(next.simulatedInputTextLength!==undefined||next.inputSubmitted===true);const paste=promptFrame&&(current.simulatedInputPaste===true||next.simulatedInputPaste===true);const selected=paste?1:promptFrame?Number(typingSpeed.value):within?Number(streamSpeed.value):Number(timelineSpeed.value);const minimum=next.inputSubmitted?180:promptFrame?15:within?4:next.timing==='source-order'?12:16;return Math.max(minimum,Math.min(5000,(next.displayOffsetMs-current.displayOffsetMs)/(selected>0?selected:1)))}
-function stop(){playing=false;clearTimeout(timer);updateControls()}
-function schedule(){if(!playing)return;const frames=plan().frames;if(index>=frames.length-1){stop();return}const base=delay(frames[index],frames[index+1]);const gap=index===0?Math.max(400,base):base;const target=presentedAt+gap;timer=setTimeout(()=>{const fired=performance.now();let next=index+1,shownAt=target;while(next<frames.length-1){const catchUp=delay(frames[next],frames[next+1]);if(shownAt+catchUp>fired)break;shownAt+=catchUp;next+=1}presentedAt=shownAt;showFrame(next);schedule()},Math.max(0,target-performance.now()))}
-function start(){const activePlan=plan();if(!activePlan.frames.length)return;reviewing=false;index=0;showFrame(0);if(!activePlan.canAutoPlay){playing=false;updateControls();return}playing=true;presentedAt=performance.now();updateControls();schedule()}
-function togglePause(){if(reviewing||!plan().canAutoPlay)return;if(playing){stop();return}playing=true;presentedAt=performance.now();updateControls();schedule()}
-function resetPlan(){stop();index=0;showReview()}
-reviewButton.onclick=showReview;replayButton.onclick=start;pauseButton.onclick=togglePause;range.oninput=()=>{const requestedIndex=Number(range.value);stop();showFrame(requestedIndex)};stream.onchange=resetPlan;promptMode.onchange=resetPlan;timelineSpeed.onchange=()=>{if(playing){presentedAt=performance.now();clearTimeout(timer);schedule()}};streamSpeed.onchange=timelineSpeed.onchange;typingSpeed.onchange=timelineSpeed.onchange;
-frame.onload=()=>{const channel=new MessageChannel();port=channel.port1;port.onmessage=event=>{const intent=event.data?.intent;if(event.data?.type==='intent'&&intent?.type==='seek-activity'){const target=plan().frames.findIndex(value=>value.activityId===intent.activityId);if(target>=0){stop();showFrame(target)}}};port.start();frame.contentWindow.postMessage({type:'agentjourney:init'},'*',[channel.port2]);showReview();document.documentElement.dataset.exportReady='true'};
-frame.srcdoc=stageSource;
+</div>`;
+}
+
+export function mountPresentation(host: HTMLElement, data: PresentationData): () => void {
+  const shell = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+  // The markup template belongs to AgentJourney. Editable text in it is escaped.
+  shell.innerHTML = presentationMarkup(data);
+  const stageHost = shell.querySelector<HTMLElement>("#agentjourney-export-stage");
+  if (!stageHost) throw new Error("Presentation stage is missing");
+  const surface = mountStageSurface(stageHost, data.stageCss, safeStagePackageCss(data.packageCss));
+  const stop = wirePresentation(shell, surface, data, createStageRenderer, projectStageDocument);
+  return () => {
+    stop();
+    shell.replaceChildren();
+  };
+}
+
+export function renderPresentationHtml(stage: StageDocument, renderer: RendererPlugin, bundled = false): string {
+  return renderPresentationDocument(createPresentationData(stage, renderer, bundled));
+}
+
+export function renderPresentationDocument(data: PresentationData): string {
+  const title = data.stage.title ?? "Untitled Journey";
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none';"><title>${escapeHtml(title)}</title>
+<style>html,body,#presentation{margin:0;width:100%;height:100%;overflow:hidden}</style></head>
+<body><div id="presentation">${presentationMarkup(data)}</div><script>
+${STAGE_FACTORY_SOURCE}
+const mountStageSurface = ${mountStageSurface.toString()};
+const safeStagePackageCss = ${safeStagePackageCss.toString()};
+const projectStageDocument = ${projectStageDocument.toString()};
+const wirePresentation = ${wirePresentation.toString()};
+const data = ${scriptJson(data)};
+const host = document.getElementById("presentation");
+const surface = mountStageSurface(host.querySelector("#agentjourney-export-stage"), data.stageCss, safeStagePackageCss(data.packageCss));
+wirePresentation(host, surface, data, createStageRenderer, projectStageDocument);
 </script></body></html>`;
+}
+
+// Also serialized into the offline document. Dependencies are passed explicitly.
+function wirePresentation(
+  shell: ParentNode,
+  surface: ReturnType<typeof mountStageSurface>,
+  data: PresentationData,
+  createRenderer: typeof createStageRenderer,
+  project: typeof projectStageDocument
+): () => void {
+  function control<T extends HTMLElement>(id: string): T {
+    const element = shell.querySelector<T>(`#${id}`);
+    if (!element) throw new Error(`Presentation control missing: ${id}`);
+    return element;
+  }
+  const review = control<HTMLButtonElement>("review");
+  const replay = control<HTMLButtonElement>("replay");
+  const pause = control<HTMLButtonElement>("pause");
+  const playhead = control<HTMLInputElement>("range");
+  const count = control<HTMLOutputElement>("count");
+  const stream = control<HTMLSelectElement>("stream");
+  const prompt = control<HTMLSelectElement>("prompt");
+  const timelineSpeed = control<HTMLSelectElement>("timeline-speed");
+  const streamSpeed = control<HTMLSelectElement>("stream-speed");
+  const typingSpeed = control<HTMLSelectElement>("typing-speed");
+  const streamSpeedWrap = control("stream-speed-wrap");
+  const typingSpeedWrap = control("typing-speed-wrap");
+  const fidelity = control("fidelity");
+  const activityById = new Map(data.stage.activities.map((activity) => [activity.id, activity]));
+  let index = 0;
+  let playing = false;
+  let reviewing = true;
+  let timer: number | undefined;
+  let animation: number | undefined;
+  let presentedAt = 0;
+  let previous: ReplayFrame | undefined;
+
+  const stage = createRenderer({
+    root: surface.root,
+    onIntent: (intent) => {
+      if (intent.type !== "seek-activity") return;
+      const target = plan().frames.findIndex(({ activityId }) => activityId === intent.activityId);
+      if (target < 0) return;
+      stop();
+      showFrame(target);
+    },
+    onRendered: (kind) => {
+      if (animation !== undefined) cancelAnimationFrame(animation);
+      if (kind !== "review") animation = requestAnimationFrame(() => {
+        surface.viewport.scrollTop = surface.viewport.scrollHeight;
+      });
+    }
+  });
+
+  function plan(): ExportReplayPlan {
+    return data.replayPlans[`${stream.value}:${prompt.value}`] ?? { frames: [], canAutoPlay: false };
+  }
+
+  function frameLabel(frame: ReplayFrame | undefined): string {
+    if (!frame) return "manual";
+    if (frame.simulatedInputPaste) return "SIMULATED prompt paste";
+    if (frame.simulatedInputTextLength !== undefined) return "SIMULATED prompt typing";
+    if (frame.streamSource === "simulated") return "SIMULATED cadence";
+    if (frame.deliveryChunkIndex !== undefined) return `recorded chunk ${frame.deliveryChunkIndex + 1}`;
+    if (frame.timing === "evidenced") return "evidenced timestamp";
+    return frame.timing === "source-order" ? "untimed · source-order placement" : "manual step";
+  }
+
+  function updateControls(): void {
+    const active = plan();
+    playhead.max = String(Math.max(0, active.frames.length - 1));
+    playhead.value = String(index);
+    count.textContent = reviewing ? "Review" : `${active.frames.length ? index + 1 : 0}/${active.frames.length}`;
+    fidelity.textContent = reviewing ? "full Review" : frameLabel(active.frames[index]);
+    review.classList.toggle("active", reviewing);
+    replay.classList.toggle("active", !reviewing);
+    replay.disabled = !active.canAutoPlay;
+    pause.disabled = reviewing || !active.canAutoPlay;
+    pause.textContent = playing ? "Ⅱ" : "▶";
+    streamSpeedWrap.classList.toggle("hidden", stream.value === "events");
+    typingSpeedWrap.classList.toggle("hidden", prompt.value === "instant");
+  }
+
+  function stop(): void {
+    playing = false;
+    clearTimeout(timer);
+    updateControls();
+  }
+
+  function showReview(): void {
+    stop();
+    reviewing = true;
+    index = Math.max(0, plan().frames.length - 1);
+    previous = undefined;
+    surface.viewport.scrollTop = 0;
+    stage.render({ ...data.stage, presentation: { ...data.stage.presentation, view: "review" } });
+    updateControls();
+  }
+
+  function responseFrame(frame: ReplayFrame): boolean {
+    return frame.simulatedTextLength !== undefined || frame.deliveryChunkIndex !== undefined;
+  }
+
+  function showFrame(nextIndex: number): void {
+    const { frames } = plan();
+    if (frames.length === 0) return;
+    reviewing = false;
+    index = Math.max(0, Math.min(nextIndex, frames.length - 1));
+    const frame = frames[index];
+    if (!frame) return;
+    const activity = activityById.get(frame.activityId);
+    const draft = frame.simulatedInputTextLength === undefined || activity?.text === undefined
+      ? undefined
+      : { activityId: frame.activityId, text: [...activity.text].slice(0, frame.simulatedInputTextLength).join("") };
+    const projected = project({
+      ...data.stage,
+      presentation: {
+        redacted: data.stage.presentation.redacted,
+        view: "replay",
+        playheadActivityId: frame.activityId,
+        ...(frame.deliveryChunkIndex !== undefined ? { playheadDeliveryChunk: frame.deliveryChunkIndex } : {}),
+        ...(frame.simulatedTextLength !== undefined ? { playheadSimulatedTextLength: frame.simulatedTextLength } : {}),
+        ...(draft ? { simulatedInputDraft: draft } : {})
+      }
+    });
+    let updated = false;
+    if (previous?.activityId === frame.activityId) {
+      if (draft && previous.simulatedInputTextLength !== undefined) updated = stage.renderInputDraft(draft);
+      if (responseFrame(frame) && responseFrame(previous)) {
+        updated = stage.renderActivityUpdate({ activityId: frame.activityId, text: projected.activities.at(-1)?.text ?? "" });
+      }
+    }
+    if (!updated) stage.render(projected);
+    previous = frame;
+    updateControls();
+  }
+
+  function delay(current: ReplayFrame, next: ReplayFrame): number {
+    const withinActivity = current.activityId === next.activityId
+      && (next.streamSource === "recorded" || next.streamSource === "simulated");
+    const typing = withinActivity && (next.simulatedInputTextLength !== undefined || next.inputSubmitted === true);
+    const paste = withinActivity && (current.simulatedInputPaste === true || next.simulatedInputPaste === true);
+    const speed = paste ? 1 : Number((typing ? typingSpeed : withinActivity ? streamSpeed : timelineSpeed).value);
+    const minimum = next.inputSubmitted ? 180 : typing ? 15 : withinActivity ? 4 : next.timing === "source-order" ? 12 : 16;
+    return Math.max(minimum, Math.min(5000, (next.displayOffsetMs - current.displayOffsetMs) / (speed > 0 ? speed : 1)));
+  }
+
+  function schedule(): void {
+    if (!playing) return;
+    const { frames } = plan();
+    const current = frames[index];
+    const next = frames[index + 1];
+    if (!current || !next) {
+      stop();
+      return;
+    }
+    const base = delay(current, next);
+    const target = presentedAt + (index === 0 ? Math.max(400, base) : base);
+    timer = window.setTimeout(() => {
+      const now = performance.now();
+      let nextIndex = index + 1;
+      let deadline = target;
+      for (;;) {
+        const at = frames[nextIndex];
+        const after = frames[nextIndex + 1];
+        if (!at || !after) break;
+        const nextDeadline = deadline + delay(at, after);
+        if (now < nextDeadline) break;
+        deadline = nextDeadline;
+        nextIndex++;
+      }
+      presentedAt = deadline;
+      showFrame(nextIndex);
+      schedule();
+    }, Math.max(0, target - performance.now()));
+  }
+
+  function resume(): void {
+    if (!plan().canAutoPlay) return;
+    playing = true;
+    presentedAt = performance.now();
+    updateControls();
+    schedule();
+  }
+
+  review.onclick = showReview;
+  replay.onclick = () => { stop(); previous = undefined; showFrame(0); resume(); };
+  pause.onclick = () => { if (playing) stop(); else resume(); };
+  playhead.oninput = () => { const target = Number(playhead.value); stop(); showFrame(target); };
+  stream.onchange = showReview;
+  prompt.onchange = showReview;
+  for (const speed of [timelineSpeed, streamSpeed, typingSpeed]) {
+    speed.onchange = () => { if (playing) { clearTimeout(timer); resume(); } };
+  }
+  showReview();
+  return () => {
+    playing = false;
+    clearTimeout(timer);
+    if (animation !== undefined) cancelAnimationFrame(animation);
+  };
 }

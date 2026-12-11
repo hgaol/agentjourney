@@ -93,6 +93,18 @@ function ProjectEditorDialog(props: {
   );
 }
 
+const settingsSections = [
+  ["authorization", "Authorization"],
+  ["verification", "Verification"],
+  ["import", "Package import"],
+  ["plugins", "Plugins"],
+  ["scans", "Automatic scans"],
+  ["projects", "Projects"],
+  ["retention", "Retention"],
+  ["pending", "Pending evidence"],
+  ["exclusions", "Capture exclusions"]
+] as const;
+
 export function SettingsPage(): React.ReactNode {
   const client = useQueryClient();
   const confirmation = useConfirmation();
@@ -211,7 +223,7 @@ export function SettingsPage(): React.ReactNode {
       if (!manifest?.id || !manifest.type) throw new Error("missing manifest");
       const description = manifest.type === "source-adapter"
         ? `Source Adapter “${manifest.displayName ?? manifest.id}” will run in the restricted adapter sandbox and still requires a separately approved Source Root.`
-        : `Renderer “${manifest.displayName ?? manifest.id}” will receive only the selected redacted Stage Document inside an opaque-origin iframe.`;
+        : `Renderer “${manifest.displayName ?? manifest.id}” will receive only the selected redacted Stage Document in QuickJS. AgentJourney displays validated output with scoped styles.`;
       const confirmed = await confirmation.confirm({
         title: `Install ${manifest.type === "source-adapter" ? "Source Adapter" : "Renderer"}?`,
         description,
@@ -241,49 +253,60 @@ export function SettingsPage(): React.ReactNode {
 
   return (
     <main className="page settings-page">
-      <p className="eyebrow">Local platform</p><h1>Archive operations</h1><p className="lede narrow">Manage failed evidence, exclusions, explicit retention, and archive integrity. No content leaves this machine.</p>
+      <header className="page-heading">
+        <h1>Archive operations</h1>
+        <p className="lede narrow">Manage local access, verify the archive, and decide what to keep.</p>
+      </header>
+      <div className="settings-layout">
+        <nav className="settings-navigation" aria-label="Settings sections">
+          {settingsSections.map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+        </nav>
+        <div className="settings-panels">
 
-      <section className="settings-section">
-        <div className="settings-section-head"><div><h2>Local authorization</h2><p>Rotate the per-installation loopback secret and invalidate other browser sessions.</p></div><Button label="Rotate secret" variant="secondary" isLoading={rotateAuth.isPending} onClick={() => void confirmation.confirm({ title: "Rotate the local authorization secret?", description: "Other AgentJourney browser sessions will be signed out.", actionLabel: "Rotate secret" }).then((confirmed) => { if (confirmed) rotateAuth.mutate(); })} /></div>
-      </section>
+          <section className="settings-section" id="authorization">
+            <div className="settings-section-head"><div><h2>Local authorization</h2><p>Rotate the per-installation loopback secret and invalidate other browser sessions.</p></div><Button label="Rotate secret" variant="secondary" isLoading={rotateAuth.isPending} onClick={() => void confirmation.confirm({ title: "Rotate the local authorization secret?", description: "Other AgentJourney browser sessions will be signed out.", actionLabel: "Rotate secret" }).then((confirmed) => { if (confirmed) rotateAuth.mutate(); })} /></div>
+          </section>
 
-      <section className="settings-section">
-        <div className="settings-section-head"><div><h2>Archive verification</h2><p>Hash every content object and validate every stored Interpretation.</p></div><div className="agentjourney-astryx-inline-actions"><Button label="Verify" variant="secondary" isLoading={verify.isPending} onClick={() => verify.mutate()} /><Button label="Repair indexes/orphans" variant="secondary" isLoading={repair.isPending} onClick={() => repair.mutate()} /></div></div>
-        {verification && <Banner className="agentjourney-astryx-banner" status={verification.issues.length ? "error" : "success"} title={verification.issues.length ? `${verification.issues.length} archive issue(s)` : "Archive verified"} description={`${verification.checkedObjects} objects · ${verification.checkedInterpretations} interpretations`} collapsible={false}>{verification.issues.map((issue) => <p key={`${issue.kind}:${issue.message}`}>{issue.kind}: {issue.message}</p>)}</Banner>}
-      </section>
+          <section className="settings-section" id="verification">
+            <div className="settings-section-head"><div><h2>Archive verification</h2><p>Hash every content object and validate every stored Interpretation.</p></div><div className="agentjourney-astryx-inline-actions"><Button label="Verify" variant="secondary" isLoading={verify.isPending} onClick={() => verify.mutate()} /><Button label="Repair indexes/orphans" variant="secondary" isLoading={repair.isPending} onClick={() => repair.mutate()} /></div></div>
+            {verification && <Banner className="agentjourney-astryx-banner" status={verification.issues.length ? "error" : "success"} title={verification.issues.length ? `${verification.issues.length} archive issue(s)` : "Archive verified"} description={`${verification.checkedObjects} objects · ${verification.checkedInterpretations} interpretations`} collapsible={false}>{verification.issues.map((issue) => <p key={`${issue.kind}:${issue.message}`}>{issue.kind}: {issue.message}</p>)}</Banner>}
+          </section>
 
-      <section className="settings-section">
-        <div className="settings-section-head"><div><h2>Journey Package import</h2><p>Import a checksummed, data-only .agentjourney package. Imported Interpretations retain external provenance.</p></div><div className="settings-section-control"><FileInput label="Journey Package" isLabelHidden value={journeyPackageFile} onChange={(value) => void selectJourneyPackage(value)} accept=".agentjourney,application/vnd.agentjourney+zip" placeholder="Choose package" isLoading={importPackage.isPending} /></div></div>
-        {importPackage.error && <Banner className="agentjourney-astryx-banner" status="error" title="Package import failed" description={importPackage.error.message} collapsible={false} />}
-        {importPackage.data && <Banner className="agentjourney-astryx-banner" status="success" title="Package imported" description={`${importPackage.data.journeyIds.length} Journeys · ${importPackage.data.revisions} revisions · ${importPackage.data.interpretations} interpretations`} collapsible={false} />}
-      </section>
+          <section className="settings-section" id="import">
+            <div className="settings-section-head"><div><h2>Journey Package import</h2><p>Import a checksummed, data-only .agentjourney package. Imported Interpretations retain external provenance.</p></div><div className="settings-section-control"><FileInput label="Journey Package" isLabelHidden value={journeyPackageFile} onChange={(value) => void selectJourneyPackage(value)} accept=".agentjourney,application/vnd.agentjourney+zip" placeholder="Choose package" isLoading={importPackage.isPending} /></div></div>
+            {importPackage.error && <Banner className="agentjourney-astryx-banner" status="error" title="Package import failed" description={importPackage.error.message} collapsible={false} />}
+            {importPackage.data && <Banner className="agentjourney-astryx-banner" status="success" title="Package imported" description={`${importPackage.data.journeyIds.length} Journeys · ${importPackage.data.revisions} revisions · ${importPackage.data.interpretations} interpretations`} collapsible={false} />}
+          </section>
 
-      <section className="settings-section">
-        <div className="settings-section-head"><div><h2>Local Plugins</h2><p>Install an inert, integrity-checked .agentjourney-plugin package. Source Adapter plugins become active after restarting the host.</p></div><div className="settings-section-control"><FileInput label="Plugin package" isLabelHidden value={pluginFile} onChange={(value) => void selectPluginFile(value)} accept=".agentjourney-plugin,application/json" placeholder="Install package" isLoading={installPlugin.isPending} /></div></div>
-        {installPlugin.error && <Banner className="agentjourney-astryx-banner" status="error" title="Plugin installation failed" description={installPlugin.error.message} collapsible={false} />}
-        <div className="settings-list">{plugins.data?.map((plugin) => <div key={`${plugin.manifest.id}:${plugin.manifest.version}`}><div><strong>{plugin.manifest.displayName}</strong><small>{plugin.manifest.type} · {plugin.manifest.id}@{plugin.manifest.version}{plugin.development ? " · development directory" : ""}</small></div><code>{plugin.integrity.slice(0, 22)}…</code></div>)}</div>
-        {!plugins.data?.length && <p className="muted-copy">No third-party plugins installed.</p>}
-        {pluginDiagnostics.data?.map((diagnostic) => <Banner className="agentjourney-astryx-banner" status="error" title="Plugin disabled" description={`${diagnostic.filePath}: ${diagnostic.message}`} collapsible={false} key={diagnostic.filePath} />)}
-      </section>
+          <section className="settings-section" id="plugins">
+            <div className="settings-section-head"><div><h2>Local Plugins</h2><p>Install an inert, integrity-checked .agentjourney-plugin package. Source Adapter plugins become active after restarting the host.</p></div><div className="settings-section-control"><FileInput label="Plugin package" isLabelHidden value={pluginFile} onChange={(value) => void selectPluginFile(value)} accept=".agentjourney-plugin,application/json" placeholder="Install package" isLoading={installPlugin.isPending} /></div></div>
+            {installPlugin.error && <Banner className="agentjourney-astryx-banner" status="error" title="Plugin installation failed" description={installPlugin.error.message} collapsible={false} />}
+            <div className="settings-list">{plugins.data?.map((plugin) => <div key={`${plugin.manifest.id}:${plugin.manifest.version}`}><div><strong>{plugin.manifest.displayName}</strong><small>{plugin.manifest.type} · {plugin.manifest.id}@{plugin.manifest.version}{plugin.development ? " · development directory" : ""}</small></div><code>{plugin.integrity.slice(0, 22)}…</code></div>)}</div>
+            {!plugins.data?.length && <p className="muted-copy">No third-party plugins installed.</p>}
+            {pluginDiagnostics.data?.map((diagnostic) => <Banner className="agentjourney-astryx-banner" status="error" title="Plugin disabled" description={`${diagnostic.filePath}: ${diagnostic.message}`} collapsible={false} key={diagnostic.filePath} />)}
+          </section>
 
-      <section className="settings-section"><div className="settings-section-head"><div><h2>Automatic Scan Policies</h2><p>Run one batched Capture Cycle for roots explicitly configured as automatic.</p></div><Button label="Run automatic cycle" variant="secondary" isLoading={automaticScan.isPending} onClick={() => automaticScan.mutate()} /></div></section>
+          <section className="settings-section" id="scans"><div className="settings-section-head"><div><h2>Automatic Scan Policies</h2><p>Run one batched Capture Cycle for roots explicitly configured as automatic.</p></div><Button label="Run automatic cycle" variant="secondary" isLoading={automaticScan.isPending} onClick={() => automaticScan.mutate()} /></div></section>
 
-      <section className="settings-section"><h2>Projects <span>{projects.data?.length ?? 0}</span></h2><p className="muted-copy">Rename Projects here, reassign a Journey to split it, or delete a Project to leave its Journeys unassigned.</p>
-        <div className="settings-list">{projects.data?.map((project) => <div key={project.id}><div><strong>{project.name}</strong><small>{project.journeyCount} Journeys</small></div><Button label="Rename" variant="secondary" size="sm" onClick={() => setProjectEdit({ kind: "rename", project })} />{(projects.data?.length ?? 0) > 1 && <Button label="Merge" variant="secondary" size="sm" onClick={() => setProjectEdit({ kind: "merge", project })} />}<Button label="Delete" variant="destructive" size="sm" onClick={() => void confirmation.confirm({ title: `Delete Project “${project.name}”?`, description: "Journeys in this Project will become unassigned.", actionLabel: "Delete Project" }).then((confirmed) => { if (confirmed) deleteProject.mutate(project.id); })} /></div>)}</div>
-      </section>
+          <section className="settings-section" id="projects"><h2>Projects <span>{projects.data?.length ?? 0}</span></h2><p className="muted-copy">Rename Projects here, reassign a Journey to split it, or delete a Project to leave its Journeys unassigned.</p>
+            <div className="settings-list">{projects.data?.map((project) => <div key={project.id}><div><strong>{project.name}</strong><small>{project.journeyCount} Journeys</small></div><Button label="Rename" variant="secondary" size="sm" onClick={() => setProjectEdit({ kind: "rename", project })} />{(projects.data?.length ?? 0) > 1 && <Button label="Merge" variant="secondary" size="sm" onClick={() => setProjectEdit({ kind: "merge", project })} />}<Button label="Delete" variant="destructive" size="sm" onClick={() => void confirmation.confirm({ title: `Delete Project “${project.name}”?`, description: "Journeys in this Project will become unassigned.", actionLabel: "Delete Project" }).then((confirmed) => { if (confirmed) deleteProject.mutate(project.id); })} /></div>)}</div>
+          </section>
 
-      <section className="settings-section"><div className="settings-section-head"><div><h2>Retention Policy</h2><p>All revisions are retained unless you explicitly configure and apply this destructive policy.</p></div></div>
-        <div className="retention-row"><NumberInput label="Keep newest revisions per Journey" value={keepLast} onChange={setKeepLast} min={1} step={1} isIntegerOnly hasClear isWheelEnabled={false} placeholder="Retain all" width={280} /><Button label="Save policy" variant="secondary" onClick={() => saveRetention.mutate()} isLoading={saveRetention.isPending} /><Button label="Apply now" variant="destructive" isDisabled={!retention.data?.keepLastRevisions} isLoading={applyRetention.isPending} onClick={() => void confirmation.confirm({ title: "Apply the Retention Policy?", description: "Revisions outside the policy will be permanently deleted from the local archive.", actionLabel: "Delete old revisions" }).then((confirmed) => { if (confirmed) applyRetention.mutate(); })} /></div>
-        {applyRetention.data && <Banner className="agentjourney-astryx-banner" status="success" title="Retention applied" description={`${applyRetention.data.deletedRevisions} revisions deleted.`} collapsible={false} />}
-      </section>
+          <section className="settings-section" id="retention"><div className="settings-section-head"><div><h2>Retention Policy</h2><p>All revisions are retained unless you explicitly configure and apply this destructive policy.</p></div></div>
+            <div className="retention-row"><NumberInput label="Keep newest revisions per Journey" value={keepLast} onChange={setKeepLast} min={1} step={1} isIntegerOnly hasClear isWheelEnabled={false} placeholder="Retain all" width={280} /><Button label="Save policy" variant="secondary" onClick={() => saveRetention.mutate()} isLoading={saveRetention.isPending} /><Button label="Apply now" variant="destructive" isDisabled={!retention.data?.keepLastRevisions} isLoading={applyRetention.isPending} onClick={() => void confirmation.confirm({ title: "Apply the Retention Policy?", description: "Revisions outside the policy will be permanently deleted from the local archive.", actionLabel: "Delete old revisions" }).then((confirmed) => { if (confirmed) applyRetention.mutate(); })} /></div>
+            {applyRetention.data && <Banner className="agentjourney-astryx-banner" status="success" title="Retention applied" description={`${applyRetention.data.deletedRevisions} revisions deleted.`} collapsible={false} />}
+          </section>
 
-      <section className="settings-section"><h2>Pending Evidence <span>{pending.data?.length ?? 0}</span></h2>
-        {pending.data?.length ? <div className="settings-list">{pending.data.map((item) => <div key={item.id}><div><strong>{sourceLabel(item.sourceAgent)} · {shortId(item.nativeSessionId)}</strong><p>{item.error}</p><small>{item.fileCount} files · {new Date(item.createdAt).toLocaleString()}</small></div><Button label="Retry" variant="secondary" size="sm" onClick={() => retry.mutate(item.id)} isLoading={retry.isPending} /><Button label="Delete" variant="destructive" size="sm" onClick={() => void confirmation.confirm({ title: "Delete Pending Evidence?", description: "The preserved Source Bundle will be permanently removed before it can be interpreted.", actionLabel: "Delete evidence" }).then((confirmed) => { if (confirmed) removePending.mutate(item.id); })} /></div>)}</div> : <p className="muted-copy">No failed interpretations are waiting.</p>}
-      </section>
+          <section className="settings-section" id="pending"><h2>Pending Evidence <span>{pending.data?.length ?? 0}</span></h2>
+            {pending.data?.length ? <div className="settings-list">{pending.data.map((item) => <div key={item.id}><div><strong>{sourceLabel(item.sourceAgent)} · {shortId(item.nativeSessionId)}</strong><p>{item.error}</p><small>{item.fileCount} files · {new Date(item.createdAt).toLocaleString()}</small></div><Button label="Retry" variant="secondary" size="sm" onClick={() => retry.mutate(item.id)} isLoading={retry.isPending} /><Button label="Delete" variant="destructive" size="sm" onClick={() => void confirmation.confirm({ title: "Delete Pending Evidence?", description: "The preserved Source Bundle will be permanently removed before it can be interpreted.", actionLabel: "Delete evidence" }).then((confirmed) => { if (confirmed) removePending.mutate(item.id); })} /></div>)}</div> : <p className="muted-copy">No failed interpretations are waiting.</p>}
+          </section>
 
-      <section className="settings-section"><h2>Capture Exclusions <span>{exclusions.data?.length ?? 0}</span></h2>
-        {exclusions.data?.length ? <div className="settings-list">{exclusions.data.map((item) => <div key={`${item.sourceAgent}:${item.nativeSessionId}`}><div><strong>{sourceLabel(item.sourceAgent)} · {shortId(item.nativeSessionId)}</strong><small>{new Date(item.createdAt).toLocaleString()}</small></div><Button label="Allow rediscovery" variant="secondary" size="sm" onClick={() => removeExclusion.mutate(item)} /></div>)}</div> : <p className="muted-copy">No native sessions are excluded.</p>}
-      </section>
+          <section className="settings-section" id="exclusions"><h2>Capture Exclusions <span>{exclusions.data?.length ?? 0}</span></h2>
+            {exclusions.data?.length ? <div className="settings-list">{exclusions.data.map((item) => <div key={`${item.sourceAgent}:${item.nativeSessionId}`}><div><strong>{sourceLabel(item.sourceAgent)} · {shortId(item.nativeSessionId)}</strong><small>{new Date(item.createdAt).toLocaleString()}</small></div><Button label="Allow rediscovery" variant="secondary" size="sm" onClick={() => removeExclusion.mutate(item)} /></div>)}</div> : <p className="muted-copy">No native sessions are excluded.</p>}
+          </section>
+
+        </div>
+      </div>
 
       {confirmation.element}
       {projectEdit && (

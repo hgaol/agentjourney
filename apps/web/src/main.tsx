@@ -33,7 +33,7 @@ async function start(): Promise<void> {
   } catch (error) {
     root.render(
       <main className="fatal-screen">
-        <div className="brand-orbit">AJ</div>
+        <div className="brand-orbit" aria-hidden="true"><i /><i /><i /></div>
         <h1>Local authorization required</h1>
         <p>{error instanceof Error ? error.message : "Open AgentJourney from the host URL."}</p>
         <a className="primary-button" href={localHostUrl()}>Open through the AgentJourney host</a>

@@ -12,6 +12,8 @@ import { shortId, sourceLabel } from "../source-brand.js";
 
 const ACTIVITY_KINDS = ["human-input", "agent-output", "reasoning", "tool-invocation", "tool-result", "context-injection", "diagnostic", "unclassified"];
 const CAPABILITIES = ["shell", "file-read", "file-edit", "search", "web", "delegation", "interaction", "custom"];
+const sessionDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
 type ISODateValue = `${number}${number}${number}${number}-${number}${number}-${number}${number}`;
 
 function JourneyCard(props: {
@@ -23,36 +25,54 @@ function JourneyCard(props: {
     <Link
       to="/journeys/$journeyId"
       params={{ journeyId: journey.id }}
+      search={match ? {
+        revisionId: match.revisionId,
+        interpretationId: match.interpretationId,
+        activityId: match.activityId
+      } : {}}
       className={`journey-card${match ? " search-journey-card" : ""}`}
     >
-      <div className="card-top">
-        <span className={`agent-badge source-${journey.sourceAgent}`}>{sourceLabel(journey.sourceAgent)}</span>
-        <time>{new Date(journey.startedAt ?? journey.updatedAt).toLocaleDateString()}</time>
-      </div>
-      <h2>{journey.title ?? "Untitled journey"}</h2>
-      <p className="workspace">{journey.workspace ?? "Workspace not evidenced"}</p>
-      {match && (
-        <div className="search-card-match">
-          <div>
-            <strong>{match.matchCount} matching {match.matchCount === 1 ? "Activity" : "Activities"}</strong>
-            <span>{formatMatchedKinds(match.matchedKinds)}</span>
-          </div>
-          <p>{match.text || match.evidenceAnchor}</p>
+      <div className="journey-identity">
+        <span className={`journey-source-mark source-${journey.sourceAgent}`} aria-hidden="true">
+          {sourceLabel(journey.sourceAgent).slice(0, 2)}
+        </span>
+        <div className="journey-card-copy">
+          <h2 title={journey.title}>{journey.title ?? "Untitled journey"}</h2>
+          {journey.workspace && <p className="workspace">{journey.workspace}</p>}
+          {(journey.projectName || journey.tags.length > 0) && (
+            <div className="tag-row">
+              {journey.projectName && <span className="card-project">{journey.projectName}</span>}
+              {journey.tags.map((tag) => <span key={tag}>{tag}</span>)}
+            </div>
+          )}
+          {match && (
+            <div className="search-card-match">
+              <div>
+                <strong>{match.matchCount} matching {match.matchCount === 1 ? "Activity" : "Activities"}</strong>
+                <span>{formatMatchedKinds(match.matchedKinds)}</span>
+              </div>
+              <p>{match.text || match.evidenceAnchor}</p>
+            </div>
+          )}
         </div>
-      )}
-      {journey.projectName && <span className="card-project">{journey.projectName}</span>}
-      <div className="tag-row">{journey.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>
+      </div>
+      <span className="journey-card-agent">{sourceLabel(journey.sourceAgent)}</span>
+      <time className="journey-card-date" dateTime={journey.startedAt ?? journey.updatedAt}>
+        {sessionDate.format(new Date(journey.startedAt ?? journey.updatedAt))}
+      </time>
       <div className="card-stats">
         <span>{journey.activityCount} activities</span>
         {journey.unclassifiedCount > 0 && <span className="warning">{journey.unclassifiedCount} unclassified</span>}
-        <code>{shortId(journey.nativeSessionId)}</code>
+        <code title="Source session ID">{shortId(journey.nativeSessionId)}</code>
       </div>
+      <span className="journey-card-arrow" aria-hidden="true">›</span>
     </Link>
   );
 }
 
 export function LibraryPage(): React.ReactNode {
   const [query, setQuery] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
   const [sourceAgent, setSourceAgent] = useState("");
   const [kind, setKind] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -61,7 +81,8 @@ export function LibraryPage(): React.ReactNode {
   const [until, setUntil] = useState<ISODateValue | "">("");
   const journeys = useQuery({ queryKey: ["journeys"], queryFn: api.listJourneys });
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.listProjects });
-  const searching = query.trim().length > 1 || Boolean(sourceAgent || kind || projectId || capability || from || until);
+  const filterCount = [sourceAgent, kind, projectId, capability, from, until].filter(Boolean).length;
+  const searching = query.trim().length > 1 || filterCount > 0;
   const search = useQuery({
     queryKey: ["search", query, sourceAgent, kind, projectId, capability, from, until],
     queryFn: () => api.search({
@@ -79,10 +100,6 @@ export function LibraryPage(): React.ReactNode {
     () => new Map((journeys.data ?? []).map((journey) => [journey.id, journey])),
     [journeys.data]
   );
-  const visibleJourneys = useMemo(() => {
-    if (!projectId) return journeys.data;
-    return journeys.data?.filter((journey) => journey.projectId === projectId);
-  }, [journeys.data, projectId]);
   const matchingJourneys = useMemo(
     () => (search.data ?? []).flatMap((match) => {
       const journey = journeyById.get(match.journeyId);
@@ -90,7 +107,11 @@ export function LibraryPage(): React.ReactNode {
     }),
     [journeyById, search.data]
   );
-  const matchingJourneyCount = matchingJourneys.length;
+  const entries: { journey: JourneySummaryDocument; match?: SearchHitDocument }[] = searching
+    ? matchingJourneys
+    : (journeys.data ?? []).map((journey) => ({ journey }));
+  const loading = journeys.isLoading || (searching && search.isLoading);
+  const error = journeys.error ?? (searching ? search.error : null);
   const clearFilters = (): void => {
     setQuery("");
     setSourceAgent("");
@@ -103,54 +124,76 @@ export function LibraryPage(): React.ReactNode {
 
   return (
     <main className="page library-page">
-      <section className="hero-row">
-        <div><p className="eyebrow">Independent local archive</p><h1>Revisit how the work unfolded.</h1><p className="lede">Search and replay coding-agent histories without changing their evidence.</p></div>
-        <div className="library-count"><strong>{journeys.data?.length ?? 0}</strong><span>Journeys</span></div>
-      </section>
-
-      <div className="search-box astryx-search-box">
-        <TextInput
-          label="Search canonical activity"
-          isLabelHidden
-          value={query}
-          onChange={setQuery}
-          hasClear
-          placeholder="Search canonical activity…"
-          width="100%"
-        />
-      </div>
-      <div className="search-filters astryx-search-filters">
-        <Selector label="Source" value={sourceAgent} onChange={(value) => setSourceAgent(value ?? "")} placeholder="All agents" hasClear options={[
-          { value: "claude-code", label: "Claude Code" },
-          { value: "codex-cli", label: "Codex CLI" },
-          { value: "pi", label: "Pi" },
-          { value: "github-copilot-cli", label: "Copilot CLI" }
-        ]} size="sm" />
-        <Selector label="Activity" value={kind} onChange={(value) => setKind(value ?? "")} placeholder="All kinds" hasClear options={ACTIVITY_KINDS.map((value) => ({ value, label: value }))} size="sm" />
-        <Selector label="Capability" value={capability} onChange={(value) => setCapability(value ?? "")} placeholder="All capabilities" hasClear options={CAPABILITIES.map((value) => ({ value, label: value }))} size="sm" />
-        <Selector label="Project" value={projectId} onChange={(value) => setProjectId(value ?? "")} placeholder="All projects" hasClear options={(projects.data ?? []).map((project) => ({ value: project.id, label: project.name }))} size="sm" />
-        <DateInput label="From" {...(from ? { value: from } : {})} onChange={(value) => setFrom(value ?? "")} hasClear format="system_date" size="sm" />
-        <DateInput label="Until" {...(until ? { value: until } : {})} onChange={(value) => setUntil(value ?? "")} hasClear format="system_date" size="sm" />
-        {searching && <Button label="Clear filters" variant="ghost" size="sm" onClick={clearFilters} />}
-      </div>
-
-      {searching ? (
-        <section className="result-list">
-          <div className="section-title"><h2>Search results</h2><span>{matchingJourneyCount} {matchingJourneyCount === 1 ? "Journey" : "Journeys"}</span></div>
-          <div className="journey-grid search-journey-grid">
-            {matchingJourneys.map(({ journey, match }) => (
-              <JourneyCard key={journey.id} journey={journey} match={match} />
-            ))}
+      <header className="archive-heading">
+        <h1>Journeys</h1>
+        <Link to="/sources" className="primary-button archive-add"><span aria-hidden="true">+</span> Add sessions</Link>
+      </header>
+      <div className="archive-workspace">
+        <section className="archive-toolbar" aria-label="Search the archive">
+          <div className="archive-query">
+            <TextInput
+              label="Search canonical activity"
+              isLabelHidden
+              value={query}
+              onChange={setQuery}
+              hasClear
+              placeholder="Search archived activity…"
+              width="100%"
+            />
           </div>
-          {!search.isLoading && matchingJourneyCount === 0 && <EmptyState title="No matching Journey" detail="Try fewer filters or a different phrase." />}
+          <button type="button" className="secondary-button archive-filter-toggle"
+            aria-controls="archive-filters" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}
+          >
+            Filters{filterCount > 0 && <span className="archive-filter-count">{filterCount}</span>}
+          </button>
         </section>
-      ) : journeys.isLoading ? <div className="loading">Loading archive…</div> : visibleJourneys?.length ? (
-        <section className="journey-grid">
-          {visibleJourneys.map((journey) => <JourneyCard key={journey.id} journey={journey} />)}
+        <aside className="archive-filters" id="archive-filters" aria-label="Archive filters" data-expanded={showFilters}>
+          <div className="archive-filter-heading">
+            <h2>Filters</h2>
+            {searching && <Button label="Clear filters" variant="ghost" size="sm" onClick={clearFilters} />}
+          </div>
+          <div className="archive-filter-fields">
+            <Selector label="Source" value={sourceAgent} onChange={(value) => setSourceAgent(value ?? "")} placeholder="All agents" hasClear options={[
+              { value: "claude-code", label: "Claude Code" },
+              { value: "codex-cli", label: "Codex CLI" },
+              { value: "pi", label: "Pi" },
+              { value: "github-copilot-cli", label: "Copilot CLI" }
+            ]} size="sm" />
+            <Selector label="Activity" value={kind} onChange={(value) => setKind(value ?? "")} placeholder="All kinds" hasClear options={ACTIVITY_KINDS.map((value) => ({ value, label: value }))} size="sm" />
+            <Selector label="Capability" value={capability} onChange={(value) => setCapability(value ?? "")} placeholder="All capabilities" hasClear options={CAPABILITIES.map((value) => ({ value, label: value }))} size="sm" />
+            <Selector label="Project" value={projectId} onChange={(value) => setProjectId(value ?? "")} placeholder="All projects" hasClear options={(projects.data ?? []).map((project) => ({ value: project.id, label: project.name }))} size="sm" />
+            <DateInput label="From" {...(from ? { value: from } : {})} onChange={(value) => setFrom(value ?? "")} hasClear format="system_date" size="sm" />
+            <DateInput label="Until" {...(until ? { value: until } : {})} onChange={(value) => setUntil(value ?? "")} hasClear format="system_date" size="sm" />
+          </div>
+        </aside>
+
+        <section className="archive-results" aria-busy={loading} aria-labelledby="archive-results-heading">
+          <div className="section-title">
+            <h2 id="archive-results-heading">{searching ? "Search results" : "Captured journeys"}</h2>
+            <span aria-live="polite">{!loading && (searching
+              ? `${entries.length} ${entries.length === 1 ? "Journey" : "Journeys"}`
+              : `${entries.length} archived`)}</span>
+          </div>
+          {loading ? <div className="loading">{searching ? "Searching the archive…" : "Loading archive…"}</div>
+            : error ? <EmptyState title={searching ? "Search unavailable" : "Archive unavailable"} detail={error.message} />
+            : entries.length > 0 ? (
+              <div className="archive-table">
+                <div className="journey-list-head" aria-hidden="true">
+                  <span>Journey</span><span>Source</span><span>Session date</span><span>Activity</span><span />
+                </div>
+                <ul className="journey-grid" aria-label="Journeys">
+                  {entries.map(({ journey, match }) => (
+                    <li key={journey.id}><JourneyCard journey={journey} {...(match ? { match } : {})} /></li>
+                  ))}
+                </ul>
+              </div>
+            ) : searching ? (
+              <EmptyState title="No matching Journey" detail="Try fewer filters or a different phrase." />
+            ) : (
+              <EmptyState title="No Journeys captured yet" detail="Approve a Source Root or import native session files to begin." />
+            )}
         </section>
-      ) : (
-        <EmptyState title="No Journeys captured yet" detail="Approve a coding-agent Source Root, preview its histories, then choose what to preserve." action={<Link to="/sources" className="primary-button">Configure sources</Link>} />
-      )}
+      </div>
     </main>
   );
 }
