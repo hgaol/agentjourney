@@ -172,7 +172,9 @@ describe("loopback host", () => {
       "acme",
       "2026-01-01T10-00-00-000Z_33333333-3333-4333-8333-333333333333.jsonl"
     );
-    const sourceBundle = zipSync({ "manual/pi-session.jsonl": await readFile(rawFixturePath) }, { level: 0 });
+    const secret = "sk-abcdefghijklmnopqrstuvwxyz123456";
+    const rawSession = (await readFile(rawFixturePath, "utf8")).replace("Read the greeting file.", secret);
+    const sourceBundle = zipSync({ "manual/pi-session.jsonl": Buffer.from(rawSession) }, { level: 0 });
     const rawImport = await app.inject({
       method: "POST",
       url: "/api/v1/imports/source-bundle/pi",
@@ -181,6 +183,18 @@ describe("loopback host", () => {
     });
     expect(rawImport.statusCode).toBe(201);
     expect(rawImport.json().results).toHaveLength(1);
+
+    const imported = rawImport.json().results[0];
+    const detailUrl = `/api/v1/journeys/${imported.journeyId}?revisionId=${imported.revisionId}`;
+    const masked = await app.inject({ method: "GET", url: detailUrl, headers });
+    const revealed = await app.inject({ method: "GET", url: `${detailUrl}&reveal=true`, headers });
+    for (const response of [masked, revealed]) {
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).not.toHaveProperty("interpretation");
+      expect(response.json().coverage.sourceRecordCount).toBeGreaterThan(0);
+    }
+    expect(masked.body).not.toContain(secret);
+    expect(revealed.json().stage.activities).toContainEqual(expect.objectContaining({ text: secret }));
 
     const verification = await app.inject({ method: "GET", url: "/api/v1/archive/verify", headers });
     expect(verification.json().issues).toEqual([]);

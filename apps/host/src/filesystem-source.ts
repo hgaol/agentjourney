@@ -91,21 +91,29 @@ export class CapturedBundle implements SourceBundleView, VirtualSource {
   }
 
   static fromFiles(files: readonly { relativePath: string; bytes: Uint8Array }[]): CapturedBundle {
-    return new CapturedBundle(new Map(files.map((file) => [file.relativePath, file.bytes.slice()])));
+    return new CapturedBundle(new Map(files.map((file) => [file.relativePath, new Uint8Array(file.bytes)])));
   }
 
   list(): readonly SourceEntry[] {
     return this.paths.map((filePath) => ({ path: filePath, size: this.files.get(filePath)?.byteLength ?? 0 }));
   }
 
-  readBytes(relativePath: string): Uint8Array {
+  filesForCapture(): Array<{ relativePath: string; bytes: Uint8Array }> {
+    return this.paths.map((relativePath) => ({ relativePath, bytes: this.bytesFor(relativePath) }));
+  }
+
+  private bytesFor(relativePath: string): Uint8Array {
     const bytes = this.files.get(relativePath);
     if (!bytes) throw new Error(`Source Bundle does not contain ${relativePath}`);
-    return bytes.slice();
+    return bytes;
+  }
+
+  readBytes(relativePath: string): Uint8Array {
+    return new Uint8Array(this.bytesFor(relativePath));
   }
 
   readText(relativePath: string): string {
-    return new TextDecoder().decode(this.readBytes(relativePath));
+    return new TextDecoder().decode(this.bytesFor(relativePath));
   }
 
   has(relativePath: string): boolean {

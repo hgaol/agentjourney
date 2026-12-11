@@ -21,6 +21,10 @@ For each source:
 4. Capture selected sessions.
 5. Optionally switch the root from manual to automatic scanning.
 
+In the Sources page, new roots use reference mode. A scan records file paths, SHA-256 fingerprints and session metadata. Viewing, searching or exporting a referenced revision requires the matching files and an active grant for that root. Global search builds its reference index in memory. Scan again after the source changes to open the new revision. Verification reports stale and unavailable references.
+
+For history that must survive source changes or deletion, choose **Change root**, enable **Keep an independent archive snapshot**, then capture the session while the files are available. Previous installations keep their saved scan policy and snapshot mode. Revoking access disables on-demand reads. A lossless package export requires every included revision to be readable.
+
 The raw-import controls accept files or directories without creating a persistent Source Root grant.
 
 ## Journey library

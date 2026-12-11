@@ -4,6 +4,7 @@ import path from "node:path";
 export interface SourceRootSetting {
   sourceAgent: string;
   root: string;
+  storageMode?: "archive" | "reference";
   scanPolicy: "manual" | "automatic";
 }
 

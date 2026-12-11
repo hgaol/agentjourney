@@ -2,6 +2,13 @@
 
 All notable changes to the public AgentJourney package will be documented here.
 
+## 0.2.2 — 2026-12-11
+
+- Open local sessions by reference. The Sources page defaults newly approved roots to reference mode. Choose **Keep an independent archive snapshot** to preserve history after source files change. Existing approvals and file imports use snapshots.
+- Search referenced activities in memory. The archive stores paths, fingerprints, review metadata and counts. Opening referenced content requires the approved source files to match.
+- Journey details return one activity list in `stage.activities`. Use the top-level `coverage` field for evidence coverage. Explicit reveal requests return original activities.
+- Mask sensitive activity branches on demand and avoid loading entire journeys or existing compressed objects for metadata checks.
+
 ## 0.2.1 — 2026-12-11
 
 - Use `agentjourney update` to upgrade an npm global installation or `agentjourney update --check` to check for a newer release.

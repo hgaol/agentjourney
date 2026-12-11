@@ -1,4 +1,4 @@
-import type { JsonValue } from "@agentjourney/contracts";
+import type { ActivityDocument, JsonValue } from "@agentjourney/contracts";
 
 export interface SensitiveMatch {
   kind: string;
@@ -51,11 +51,56 @@ export function maskSensitiveText(text: string, findings = detectSensitiveFindin
   return output + text.slice(cursor);
 }
 
+function mapChanged<T>(items: T[], transform: (item: T) => T): T[] {
+  let result = items;
+  for (const [index, item] of items.entries()) {
+    const updated = transform(item);
+    if (updated === item) continue;
+    if (result === items) result = items.slice();
+    result[index] = updated;
+  }
+  return result;
+}
+
+function redactObject(object: Record<string, JsonValue>): Record<string, JsonValue> {
+  let result = object;
+  for (const key of Object.keys(object)) {
+    const child = object[key]!;
+    const updated = redactJsonValue(child);
+    if (updated === child) continue;
+    if (result === object) result = { ...object };
+    result[key] = updated;
+  }
+  return result;
+}
+
 export function redactJsonValue(value: JsonValue): JsonValue {
   if (typeof value === "string") return maskSensitiveText(value);
-  if (Array.isArray(value)) return value.map(redactJsonValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, redactJsonValue(child)]));
-  }
+  if (Array.isArray(value)) return mapChanged(value, redactJsonValue);
+  if (value && typeof value === "object") return redactObject(value);
   return value;
+}
+
+export function redactActivities(activities: ActivityDocument[]): ActivityDocument[] {
+  return mapChanged(activities, (activity) => {
+    const text = activity.text === undefined ? undefined : maskSensitiveText(activity.text);
+    const payload = activity.payload === undefined ? undefined : redactJsonValue(activity.payload);
+    const sourceExtensions = activity.sourceExtensions && redactObject(activity.sourceExtensions);
+    const deliveryTrace = activity.deliveryTrace && mapChanged(activity.deliveryTrace, (chunk) => {
+      const masked = maskSensitiveText(chunk.text);
+      return masked === chunk.text ? chunk : { ...chunk, text: masked };
+    });
+
+    if (text === activity.text && payload === activity.payload &&
+        sourceExtensions === activity.sourceExtensions && deliveryTrace === activity.deliveryTrace) {
+      return activity;
+    }
+    return {
+      ...activity,
+      ...(text !== undefined && { text }),
+      ...(payload !== undefined && { payload }),
+      ...(sourceExtensions && { sourceExtensions }),
+      ...(deliveryTrace && { deliveryTrace })
+    };
+  });
 }

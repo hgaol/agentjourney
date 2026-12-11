@@ -46,12 +46,26 @@ describe("archive forensic features", () => {
       evidenceAnchor: "secret.jsonl#L1",
       threadId: "main",
       sourceOrder: 999999,
+      payload: { nested: [secret] },
+      sourceExtensions: { safe: { value: "ordinary" }, changed: secret },
+      deliveryTrace: [{ sequence: 0, text: "safe" }, { sequence: 1, text: secret }],
       text: `credential ${secret}`
     });
     const secretFile = { relativePath: "secret.jsonl", bytes: new TextEncoder().encode(`{"token":"${secret}"}\n`) };
     const committed = await archive.commitCapture({ files: [...files, secretFile], interpretation });
 
     const detail = await archive.getJourney(committed.journeyId);
+    const raw = detail!.interpretation.activities.find(({ id }) => id === "secret-activity")!;
+    const masked = detail!.stage.activities.find(({ id }) => id === "secret-activity")!;
+    expect(masked.payload).toMatchObject({ nested: [expect.not.stringContaining(secret)] });
+    expect(raw.payload).toMatchObject({ nested: [secret] });
+    expect(masked.sourceExtensions?.safe).toBe(raw.sourceExtensions?.safe);
+    expect(masked.sourceExtensions?.changed).not.toBe(secret);
+    expect(raw.sourceExtensions?.changed).toBe(secret);
+    expect(masked.deliveryTrace?.[0]).toBe(raw.deliveryTrace?.[0]);
+    expect(masked.deliveryTrace?.[1]?.text).not.toContain(secret);
+    const clean = detail!.interpretation.activities.find(({ id }) => id !== "secret-activity")!;
+    expect(detail!.stage.activities.find(({ id }) => id === clean.id)).toBe(clean);
     expect(detail?.stage.sensitiveFindingCount).toBeGreaterThan(0);
     expect(detail?.stage.activities.find(({ id }) => id === "secret-activity")?.text).not.toContain(secret);
     expect((await archive.search({ query: "credential" }))[0]?.text).not.toContain(secret);

@@ -7,8 +7,9 @@ export function CoveragePanel(props: {
   onClose: () => void;
   onOpenEvidence: (evidenceAnchor: string, activityId?: string) => void;
 }): React.ReactNode {
+  const selected = props.journey.interpretations.find(({ id }) => id === props.journey.interpretationId);
   const counts = Object.entries(
-    props.journey.interpretation.coverage.dispositions.reduce<Record<string, number>>((result, item) => {
+    props.journey.coverage.dispositions.reduce<Record<string, number>>((result, item) => {
       result[item.disposition] = (result[item.disposition] ?? 0) + 1;
       return result;
     }, {})
@@ -35,8 +36,8 @@ export function CoveragePanel(props: {
         content={(
           <LayoutContent className="coverage-dialog-body" padding={0} isScrollable>
             <div className="coverage-meta">
-              <div><span>Adapter</span><strong>{props.journey.interpretation.adapter.id}</strong><code>{props.journey.interpretation.adapter.version}</code></div>
-              <div><span>Schema</span><strong>{props.journey.interpretation.schemaVersion}</strong><code>{props.journey.interpretations.find(({ id }) => id === props.journey.interpretationId)?.provenance ?? "local"}</code></div>
+              <div><span>Adapter</span><strong>{selected?.adapterId}</strong><code>{selected?.adapterVersion}</code></div>
+              <div><span>Schema</span><strong>{selected?.schemaVersion}</strong><code>{selected?.provenance ?? "local"}</code></div>
             </div>
             <h3>Evidence dispositions</h3>
             <div className="disposition-grid">{counts.map(([name, count]) => <div key={name}><strong>{count}</strong><span>{name}</span></div>)}</div>
@@ -60,11 +61,11 @@ export function CoveragePanel(props: {
                 </div>
               </>
             )}
-            {props.journey.interpretation.coverage.dispositions.some(({ disposition }) => disposition === "unclassified" || disposition === "malformed") && (
+            {props.journey.coverage.dispositions.some(({ disposition }) => disposition === "unclassified" || disposition === "malformed") && (
               <>
                 <h3>Evidence requiring attention</h3>
                 <div className="coverage-evidence-list">
-                  {props.journey.interpretation.coverage.dispositions
+                  {props.journey.coverage.dispositions
                     .filter(({ disposition }) => disposition === "unclassified" || disposition === "malformed")
                     .slice(0, 50)
                     .map((item) => (
@@ -87,8 +88,8 @@ export function CoveragePanel(props: {
             {props.journey.stage.fidelity.knownGaps.length > 0 && (
               <><h3>Known gaps</h3><ul className="gap-list">{props.journey.stage.fidelity.knownGaps.map((gap) => <li key={gap}>{gap}</li>)}</ul></>
             )}
-            {props.journey.interpretation.coverage.missing.length > 0 && (
-              <><h3>Missing relationships or timing</h3><ul className="gap-list">{props.journey.interpretation.coverage.missing.map((gap) => <li key={gap}>{gap}</li>)}</ul></>
+            {props.journey.coverage.missing.length > 0 && (
+              <><h3>Missing relationships or timing</h3><ul className="gap-list">{props.journey.coverage.missing.map((gap) => <li key={gap}>{gap}</li>)}</ul></>
             )}
           </LayoutContent>
         )}

@@ -20,6 +20,10 @@ npm install --global agentjourney
 agentjourney
 ```
 
+## Store a session
+
+When approving a root in Sources, use reference mode to read matching local files on demand. To keep history after the original files change or disappear, choose **Keep an independent archive snapshot** before capturing. Native file imports create snapshots.
+
 ## Update AgentJourney
 
 Run `agentjourney update` to install a newer version from npm's `latest` tag when you installed AgentJourney globally with npm. Use `agentjourney update --check` to see your installed version and the latest version without installing it. Restart any running AgentJourney process after an update.

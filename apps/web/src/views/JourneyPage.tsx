@@ -523,7 +523,7 @@ export function JourneyPage(): React.ReactNode {
         <span className="terminal-agent-glyph" aria-hidden="true">{sourceGlyph(detail.summary.sourceAgent)}</span>
         <div className="terminal-session-title">
           <strong>{detail.summary.title ?? "Untitled journey"}</strong>
-          <span>{sourceLabel(detail.summary.sourceAgent)} · {detail.interpretation.journey.models?.[0] ?? "model unknown"}</span>
+          <span>{sourceLabel(detail.summary.sourceAgent)} · {detail.stage.models?.[0] ?? "model unknown"}</span>
         </div>
         <div className="terminal-search">
           <span aria-hidden="true">/</span>
@@ -634,7 +634,7 @@ export function JourneyPage(): React.ReactNode {
               >
                 {detail.revisions.map((revision, index) => (
                   <option key={revision.id} value={revision.id}>
-                    {index === 0 ? "latest · " : ""}{new Date(revision.capturedAt).toLocaleString()}
+                    {index === 0 ? "latest · " : ""}{new Date(revision.capturedAt).toLocaleString()} · {revision.storageMode === "reference" ? "reference" : "snapshot"}
                   </option>
                 ))}
               </select>
@@ -674,7 +674,7 @@ export function JourneyPage(): React.ReactNode {
             <span className={replay.playing ? "terminal-live-dot running" : "terminal-live-dot"} />
             <strong>{view === "replay" ? "REPLAY" : "REVIEW"}</strong>
             <code className="terminal-native-path">{detail.summary.workspace ?? "~"}</code>
-            <span>{detail.interpretation.journey.gitBranch ?? "no branch"}</span>
+            <span>{detail.stage.gitBranch ?? "no branch"}</span>
             <span>{selectedRevision?.identityConflict ? "⚠ identity conflict" : "source evidence"}</span>
             <span>{view === "replay"
               ? `${streamMode} stream${simulatePromptTyping

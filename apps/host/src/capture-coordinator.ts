@@ -18,12 +18,14 @@ export interface SourceStatus {
   approved: boolean;
   approvedRoot?: string;
   scanPolicy: "manual" | "automatic";
+  storageMode: "archive" | "reference";
 }
 
 export interface CaptureOutcome {
   results: CaptureCommitResult[];
   pending: PendingEvidenceDocument[];
   skippedExcluded: number;
+  failures?: string[];
 }
 
 export class CaptureCoordinator {
@@ -37,6 +39,17 @@ export class CaptureCoordinator {
     private readonly events: EventHub
   ) {
     this.adaptersByAgent = new Map(adapters.map((adapter) => [adapter.manifest.sourceAgent, adapter]));
+    archive.setReferenceReader({
+      readFile: async (agent, root, relativePath) => {
+        if (settings.rootFor(agent)?.root !== root) throw new Error("Access to this referenced source root has been revoked.");
+        const source = await FilesystemSource.open(root);
+        if (source.rootId !== root) throw new Error("Referenced source root has moved.");
+        const bytes = await source.readBytes(relativePath);
+        if (settings.rootFor(agent)?.root !== root) throw new Error("Access to this referenced source root has been revoked.");
+        return bytes;
+      },
+      interpret: (agent, sessionId, files) => this.interpretReference(agent, sessionId, CapturedBundle.fromFiles(files))
+    });
   }
 
   async listSources(): Promise<SourceStatus[]> {
@@ -52,6 +65,7 @@ export class CaptureCoordinator {
           suggestedRoot,
           available: await this.pathExists(approved?.root ?? suggestedRoot),
           approved: Boolean(approved),
+          storageMode: approved ? approved.storageMode ?? "archive" : "reference",
           ...(approved ? { approvedRoot: approved.root, scanPolicy: approved.scanPolicy } : { scanPolicy: "manual" as const })
         };
       })
@@ -149,10 +163,14 @@ export class CaptureCoordinator {
     const candidate = candidates.find(({ nativeSessionId }) => nativeSessionId === detail.summary.nativeSessionId);
     if (!candidate) throw new Error("Installed adapter did not rediscover this native session");
     const interpretation = await adapter.interpret(candidate, bundle);
+    const referenced = detail.revisions.find((revision) => revision.id === revisionId)?.storageMode === "reference";
+    const referenceRoot = referenced ? this.settings.rootFor(detail.summary.sourceAgent)?.root : undefined;
+    if (referenced && !referenceRoot) throw new Error("Access to the referenced source has been revoked.");
     const result = await this.archive.commitCapture({
       files,
       interpretation,
       interpretationProvenance: "local",
+      ...(referenceRoot && { referenceRoot }),
       sourceProvenance: { kind: "reinterpretation" }
     });
     this.events.publish({ type: "archive-changed", at: new Date().toISOString(), data: { journeyId } });
@@ -182,6 +200,7 @@ export class CaptureCoordinator {
 
   private async captureOnce(sourceAgent: string, selectedNativeIds?: readonly string[]): Promise<CaptureOutcome> {
     const { adapter, source } = await this.openApproved(sourceAgent);
+    const referenceRoot = this.settings.rootFor(sourceAgent)?.storageMode === "reference" ? source.rootId : undefined;
     const candidates = await adapter.discover(source);
     const selected = selectedNativeIds?.length
       ? candidates.filter(({ nativeSessionId }) => selectedNativeIds.includes(nativeSessionId))
@@ -189,6 +208,7 @@ export class CaptureCoordinator {
     const results: CaptureCommitResult[] = [];
     const pending: PendingEvidenceDocument[] = [];
     let skippedExcluded = 0;
+    const failures: string[] = [];
     this.events.publish({
       type: "capture-started",
       at: new Date().toISOString(),
@@ -204,6 +224,7 @@ export class CaptureCoordinator {
       try {
         bundle = await CapturedBundle.fromSource(source, candidate.relativePaths);
       } catch (error) {
+        failures.push(`Could not read session ${candidate.nativeSessionId}: ${error instanceof Error ? error.message : "source unavailable"}`);
         this.events.publish({
           type: "capture-failed",
           at: new Date().toISOString(),
@@ -217,9 +238,13 @@ export class CaptureCoordinator {
       }
 
       try {
-        const interpretation = await adapter.interpret(candidate, bundle);
+        const files = bundle.filesForCapture();
+        const interpretation = referenceRoot
+          ? await this.interpretReference(sourceAgent, candidate.nativeSessionId, bundle)
+          : await adapter.interpret(candidate, bundle);
         const result = await this.archive.commitCapture({
-          files: bundle.paths.map((relativePath) => ({ relativePath, bytes: bundle.readBytes(relativePath) })),
+          files,
+          ...(referenceRoot && { referenceRoot }),
           interpretation,
           sourceProvenance: { kind: "scan", sourceRoot: source.rootId, sourcePaths: [...bundle.paths] }
         });
@@ -230,6 +255,12 @@ export class CaptureCoordinator {
           data: { sourceAgent, index: index + 1, total: selected.length, journeyId: result.journeyId }
         });
       } catch (error) {
+        if (referenceRoot) {
+          const message = `Reference scan failed for ${candidate.nativeSessionId}: ${error instanceof Error ? error.message : "source unavailable"}`;
+          failures.push(message);
+          this.events.publish({ type: "capture-failed", at: new Date().toISOString(), data: { sourceAgent, message } });
+          continue;
+        }
         const summary = await this.archive.savePendingEvidence({
           sourceAgent,
           nativeSessionId: candidate.nativeSessionId,
@@ -237,7 +268,7 @@ export class CaptureCoordinator {
           adapterVersion: adapter.manifest.version,
           candidate: candidate as unknown as Record<string, unknown>,
           error: error instanceof Error ? error.message : "interpretation failed",
-          files: bundle.paths.map((relativePath) => ({ relativePath, bytes: bundle.readBytes(relativePath) }))
+          files: bundle.filesForCapture()
         });
         pending.push(summary);
         this.events.publish({
@@ -254,7 +285,15 @@ export class CaptureCoordinator {
       data: { sourceAgent, captured: results.length, pending: pending.length, skippedExcluded }
     });
     if (results.length > 0) this.events.publish({ type: "archive-changed", at: new Date().toISOString(), data: {} });
-    return { results, pending, skippedExcluded };
+    return { results, pending, skippedExcluded, ...(failures.length && { failures }) };
+  }
+
+  private async interpretReference(agent: string, sessionId: string, bundle: CapturedBundle) {
+    const adapter = this.adaptersByAgent.get(agent);
+    if (!adapter) throw new Error(`No installed adapter for ${agent}`);
+    const candidate = (await adapter.discover(bundle)).find((item) => item.nativeSessionId === sessionId);
+    if (!candidate) throw new Error("Referenced session could not be rediscovered.");
+    return adapter.interpret(candidate, bundle);
   }
 
   private suggestedRoot(adapter: SourceAdapterPlugin): string {

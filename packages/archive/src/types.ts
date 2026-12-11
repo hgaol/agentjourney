@@ -17,7 +17,13 @@ export interface SourceBundleFile {
   bytes: Uint8Array;
 }
 
+export interface ReferenceReader {
+  readFile(sourceAgent: string, root: string, relativePath: string): Promise<Uint8Array>;
+  interpret(sourceAgent: string, nativeSessionId: string, files: SourceBundleFile[]): Promise<InterpretationDocument>;
+}
+
 export interface ArchiveCapture {
+  referenceRoot?: string;
   files: SourceBundleFile[];
   interpretation: InterpretationDocument;
   capturedAt?: string;
@@ -146,6 +152,8 @@ export interface CaptureExclusion {
 }
 
 export interface JourneyArchive {
+  setReferenceReader(reader: ReferenceReader): void;
+  hasRevision(journeyId: string, revisionId: string): boolean;
   commitCapture(capture: ArchiveCapture): Promise<CaptureCommitResult>;
   listJourneys(): Promise<JourneySummary[]>;
   getJourney(journeyId: string, selection?: JourneySelection): Promise<JourneyDetail | undefined>;

@@ -208,7 +208,8 @@ export interface JourneyDetailDocument {
   summary: JourneySummaryDocument;
   revisionId: string;
   interpretationId: string;
-  interpretation: InterpretationDocument;
+  coverage: CoverageReportDocument;
+  sourceTitle?: string;
   stage: StageDocument;
   sourceFiles: SourceFileSummaryDocument[];
   revisions: RevisionSummaryDocument[];
@@ -223,6 +224,7 @@ export interface SourceFileSummaryDocument {
 }
 export interface RevisionSummaryDocument {
   id: string;
+  storageMode?: "archive" | "reference";
   sourceFingerprint: string;
   capturedAt: string;
   currentInterpretationId: string;
@@ -272,6 +274,7 @@ export interface SourceStatusDocument {
   available: boolean;
   approved: boolean;
   approvedRoot?: string;
+  storageMode?: "archive" | "reference";
   scanPolicy: "manual" | "automatic";
 }
 export interface DiscoveredJourneyDocument {
@@ -356,7 +359,13 @@ export interface ArchiveVerificationDocument {
 }
 export interface ArchiveIssueDocument {
   kind:
-    "missing-object" | "corrupt-object" | "orphan-object" | "invalid-interpretation" | "orphan-index" | "permission";
+    | "missing-object"
+    | "corrupt-object"
+    | "orphan-object"
+    | "invalid-interpretation"
+    | "reference-unavailable"
+    | "orphan-index"
+    | "permission";
   message: string;
   objectHash?: string;
   journeyId?: string;

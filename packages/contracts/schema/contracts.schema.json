@@ -297,6 +297,7 @@
       "required": ["id", "sourceFingerprint", "capturedAt", "currentInterpretationId", "fileCount", "interpretationCount"],
       "properties": {
         "id": { "type": "string" },
+        "storageMode": { "type": "string", "enum": ["archive", "reference"] },
         "sourceFingerprint": { "type": "string" },
         "capturedAt": { "type": "string", "format": "date-time" },
         "currentInterpretationId": { "type": "string" },
@@ -381,7 +382,7 @@
       "additionalProperties": false,
       "required": ["kind", "message"],
       "properties": {
-        "kind": { "type": "string", "enum": ["missing-object", "corrupt-object", "orphan-object", "invalid-interpretation", "orphan-index", "permission"] },
+        "kind": { "type": "string", "enum": ["missing-object", "corrupt-object", "orphan-object", "invalid-interpretation", "reference-unavailable", "orphan-index", "permission"] },
         "message": { "type": "string" },
         "objectHash": { "type": "string" },
         "journeyId": { "type": "string" }
@@ -565,12 +566,13 @@
     "JourneyDetailDocument": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["summary", "revisionId", "interpretationId", "interpretation", "stage", "sourceFiles", "revisions", "interpretations", "overlay", "sensitiveFindings"],
+      "required": ["summary", "revisionId", "interpretationId", "coverage", "stage", "sourceFiles", "revisions", "interpretations", "overlay", "sensitiveFindings"],
       "properties": {
         "summary": { "$ref": "#/$defs/JourneySummaryDocument" },
         "revisionId": { "type": "string" },
         "interpretationId": { "type": "string" },
-        "interpretation": { "$ref": "#/$defs/InterpretationDocument" },
+        "coverage": { "$ref": "#/$defs/CoverageReportDocument" },
+        "sourceTitle": { "type": "string" },
         "stage": { "$ref": "#/$defs/StageDocument" },
         "sourceFiles": { "type": "array", "items": { "$ref": "#/$defs/SourceFileSummaryDocument" } },
         "revisions": { "type": "array", "items": { "$ref": "#/$defs/RevisionSummaryDocument" } },
@@ -592,6 +594,7 @@
         "available": { "type": "boolean" },
         "approved": { "type": "boolean" },
         "approvedRoot": { "type": "string" },
+        "storageMode": { "type": "string", "enum": ["archive", "reference"] },
         "scanPolicy": { "type": "string", "enum": ["manual", "automatic"] }
       }
     },

@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { access, chmod, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -28,11 +28,10 @@ export class ContentObjectStore {
     const hash = createHash("sha256").update(bytes).digest("hex");
     const destination = this.objectPath(hash);
     try {
-      await access(destination, constants.R_OK);
-      const stored = await readFile(destination);
-      return { hash, size: bytes.byteLength, storedSize: stored.byteLength, created: false };
-    } catch {
-      // Continue with an atomic write.
+      const stored = await stat(destination);
+      return { hash, size: bytes.byteLength, storedSize: stored.size, created: false };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
 
     const compressed = gzipSync(bytes, { level: 9 });

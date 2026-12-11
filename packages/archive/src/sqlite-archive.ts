@@ -27,7 +27,7 @@ import {
 } from "@agentjourney/contracts/validate";
 import { deriveTurns, linearizeActivityGraph } from "@agentjourney/activity-graph";
 import { ContentObjectStore } from "./object-store.js";
-import { detectSensitiveFindings, maskSensitiveText, redactJsonValue } from "./redaction.js";
+import { detectSensitiveFindings, maskSensitiveText, redactActivities } from "./redaction.js";
 import { ARCHIVE_SCHEMA } from "./schema.js";
 import { stableJson } from "./stable-json.js";
 import type {
@@ -42,6 +42,7 @@ import type {
   PendingEvidenceBundle,
   PendingEvidenceInput,
   RetentionPolicy,
+  ReferenceReader,
   ReviewAnnotationUpdate,
   ReviewOverlayUpdate,
   SearchHit,
@@ -160,24 +161,28 @@ function searchableActivityText(activity: ActivityDocument): string {
   ].filter(Boolean).join("\n");
 }
 
-function redactActivity(activity: ActivityDocument): ActivityDocument {
-  return {
-    ...activity,
-    ...(activity.text !== undefined ? { text: maskSensitiveText(activity.text) } : {}),
-    ...(activity.payload !== undefined ? { payload: redactJsonValue(activity.payload) } : {}),
-    ...(activity.sourceExtensions
-      ? { sourceExtensions: Object.fromEntries(Object.entries(activity.sourceExtensions).map(([key, value]) => [key, redactJsonValue(value)])) }
-      : {}),
-    ...(activity.deliveryTrace
-      ? { deliveryTrace: activity.deliveryTrace.map((chunk) => ({ ...chunk, text: maskSensitiveText(chunk.text) })) }
-      : {})
-  };
+class ReferenceUnavailableError extends Error {
+  readonly statusCode = 409;
 }
 
 export class SqliteJourneyArchive implements JourneyArchive {
   private readonly database: DatabaseSync;
   private readonly objects: ContentObjectStore;
   private initialized = false;
+  private referenceReader?: ReferenceReader;
+
+  setReferenceReader(reader: ReferenceReader): void {
+    this.referenceReader = reader;
+  }
+
+  hasRevision(journeyId: string, revisionId: string): boolean {
+    return Boolean(this.database.prepare("SELECT 1 FROM journey_revisions WHERE id = ? AND journey_id = ?").get(revisionId, journeyId));
+  }
+
+  private findSummary(journeyId: string) {
+    const row = this.database.prepare(this.summarySql("WHERE j.id = ?")).get(journeyId);
+    return row ? this.summaryFromRow(row) : undefined;
+  }
 
   private constructor(private readonly root: string) {
     this.database = new DatabaseSync(path.join(root, "archive.sqlite"));
@@ -190,10 +195,12 @@ export class SqliteJourneyArchive implements JourneyArchive {
     const archive = new SqliteJourneyArchive(root);
     await archive.objects.initialize();
     archive.database.exec(ARCHIVE_SCHEMA);
+    archive.database.exec("PRAGMA temp_store=MEMORY");
     archive.ensureColumn("journeys", "parent_native_session_id", "TEXT");
     archive.ensureColumn("journey_revisions", "provenance_json", "TEXT NOT NULL DEFAULT '{}'");
     archive.ensureColumn("journey_revisions", "identity_conflict", "INTEGER NOT NULL DEFAULT 0");
     archive.ensureColumn("revision_observations", "manifest_hash", "TEXT");
+    archive.ensureColumn("interpretations", "reference_stats_json", "TEXT");
     archive.migrateSensitiveFindingScopes();
     if (process.platform !== "win32") await chmod(path.join(root, "archive.sqlite"), 0o600);
     archive.initialized = true;
@@ -204,7 +211,11 @@ export class SqliteJourneyArchive implements JourneyArchive {
     this.assertOpen();
     assertInterpretationDocument(capture.interpretation);
     const files = this.normalizeBundle(capture.files);
-    const storedFiles = await this.storeFiles(files);
+    const storedFiles = capture.referenceRoot
+      ? files.map(({ relativePath, bytes }) => ({
+          relativePath, hash: createHash("sha256").update(bytes).digest("hex"), size: bytes.byteLength, storedSize: 0
+        }))
+      : await this.storeFiles(files);
     const manifest = storedFiles.map(({ relativePath, hash: objectHash, size }) => ({ relativePath, hash: objectHash, size }));
     const manifestBytes = new TextEncoder().encode(stableJson(manifest));
     const storedManifest = await this.objects.put(manifestBytes);
@@ -232,6 +243,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
     const existingJourney = this.database.prepare("SELECT id, latest_revision_id FROM journeys WHERE id = ?").get(journeyId) as Record<string, unknown> | undefined;
     const existingRevision = this.database.prepare("SELECT id FROM journey_revisions WHERE id = ?").get(revisionId);
     const existingInterpretation = this.database.prepare("SELECT id FROM interpretations WHERE id = ?").get(interpretationId);
+    const referenceOnly = capture.referenceRoot !== undefined;
     const previousRevisionId = optionalString(existingJourney?.latest_revision_id);
     const identityConflict = Boolean(
       existingJourney && !existingRevision && previousRevisionId && !(await this.isCompatibleExtension(previousRevisionId, files, storedFiles))
@@ -239,7 +251,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
 
     this.database.exec("BEGIN IMMEDIATE");
     try {
-      this.recordStoredObjects(storedFiles, storedManifest, capturedAt);
+      this.recordStoredObjects(capture.referenceRoot ? [] : storedFiles, storedManifest, capturedAt);
       this.database.prepare(`
         INSERT INTO journeys(
           id, source_agent, native_session_id, title, workspace, source_agent_version,
@@ -257,7 +269,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
         journeyId,
         interpretation.journey.sourceAgent,
         interpretation.journey.nativeSessionId,
-        interpretation.journey.title ?? null,
+        capture.referenceRoot ? null : interpretation.journey.title ?? null,
         interpretation.journey.workspace ?? null,
         interpretation.journey.sourceAgentVersion ?? null,
         interpretation.journey.parentNativeSessionId ?? null,
@@ -303,7 +315,16 @@ export class SqliteJourneyArchive implements JourneyArchive {
         VALUES (?, ?, ?, ?)
         ON CONFLICT(revision_id, relative_path) DO NOTHING
       `);
-      for (const file of storedFiles) insertRevisionFile.run(revisionId, file.relativePath, file.hash, file.size);
+      if (capture.referenceRoot) {
+        if (!existingRevision || !existingInterpretation || this.referenceFor(revisionId)) {
+          this.database.prepare(`
+            INSERT INTO reference_revisions(revision_id, root, files_json) VALUES (?, ?, ?)
+            ON CONFLICT(revision_id) DO UPDATE SET root=excluded.root, files_json=excluded.files_json
+          `).run(revisionId, capture.referenceRoot, stableJson(manifest));
+        }
+      } else {
+        for (const file of storedFiles) insertRevisionFile.run(revisionId, file.relativePath, file.hash, file.size);
+      }
 
       this.database.prepare(`
         INSERT INTO interpretations(
@@ -317,7 +338,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
         interpretation.adapter.version,
         interpretation.schemaVersion,
         provenance,
-        interpretationJson,
+        referenceOnly ? "" : interpretationJson,
         capturedAt
       );
       if (provenance === "local") {
@@ -328,8 +349,23 @@ export class SqliteJourneyArchive implements JourneyArchive {
         ON CONFLICT(interpretation_id, provenance) DO NOTHING
       `).run(interpretationId, provenance, capturedAt);
 
-      if (!existingInterpretation) {
-        this.insertActivities(journeyId, revisionId, interpretationId, interpretation);
+      const promoted = !capture.referenceRoot && existingInterpretation &&
+        this.database.prepare("UPDATE interpretations SET document_json=?, reference_stats_json=NULL WHERE id=? AND document_json=''")
+          .run(interpretationJson, interpretationId).changes;
+      if (!capture.referenceRoot && this.referenceFor(revisionId) &&
+          !this.database.prepare("SELECT 1 FROM interpretations WHERE revision_id=? AND document_json=''").get(revisionId)) {
+        this.database.prepare("DELETE FROM reference_revisions WHERE revision_id=?").run(revisionId);
+      }
+      if (referenceOnly && !existingInterpretation) {
+        const counts = {
+          activityCount: interpretation.activities.length,
+          unclassified: interpretation.coverage.dispositions.filter((item) => item.disposition === "unclassified").length,
+          malformed: interpretation.coverage.dispositions.filter((item) => item.disposition === "malformed").length
+        };
+        this.database.prepare("UPDATE interpretations SET reference_stats_json=? WHERE id=?").run(JSON.stringify(counts), interpretationId);
+      }
+      if (!existingInterpretation || promoted) {
+        if (!referenceOnly) this.insertActivities(journeyId, revisionId, interpretationId, interpretation);
         this.insertSensitiveFindings(revisionId, interpretationId, files, interpretation);
       }
       this.database.prepare(`
@@ -366,7 +402,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
 
   async getJourney(journeyId: string, selection: JourneySelection = {}): Promise<JourneyDetail | undefined> {
     this.assertOpen();
-    const summary = (await this.listJourneys()).find(({ id }) => id === journeyId);
+    const summary = this.findSummary(journeyId);
     if (!summary) return undefined;
     const revisionId = selection.revisionId ?? summary.latestRevisionId;
     const revision = this.database.prepare(`
@@ -378,8 +414,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
       SELECT document_json FROM interpretations WHERE id = ? AND revision_id = ?
     `).get(interpretationId, revisionId) as Record<string, unknown> | undefined;
     if (!interpretationRow) return undefined;
-    const interpretation = JSON.parse(String(interpretationRow.document_json)) as InterpretationDocument;
-    assertInterpretationDocument(interpretation);
+    const interpretation = await this.loadInterpretation(revisionId, interpretationId, String(interpretationRow.document_json));
 
     const sourceFiles = this.sourceFileRows(revisionId);
     const revisions = this.revisionRows(journeyId);
@@ -396,10 +431,11 @@ export class SqliteJourneyArchive implements JourneyArchive {
     const findings = this.sensitiveFindingRows(revisionId, interpretationId);
     const redacted = selection.redacted ?? true;
     const orderedActivities = linearizeActivityGraph(interpretation.activities);
-    const stageActivities = redacted ? orderedActivities.map(redactActivity) : orderedActivities;
+    const stageActivities = redacted ? redactActivities(orderedActivities) : orderedActivities;
     const annotations = overlay.annotations;
     const unclassified = interpretation.coverage.dispositions.filter(({ disposition }) => disposition === "unclassified").length;
     const malformed = interpretation.coverage.dispositions.filter(({ disposition }) => disposition === "malformed").length;
+    const title = overlay.displayTitle ?? interpretation.journey.title;
     const stage: StageDocument = {
       schemaVersion: "1.0.0",
       journeyId,
@@ -407,9 +443,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
       interpretationId,
       sourceAgent: interpretation.journey.sourceAgent,
       ...(interpretation.journey.sourceAgentVersion ? { sourceAgentVersion: interpretation.journey.sourceAgentVersion } : {}),
-      ...(overlay.displayTitle ?? interpretation.journey.title
-        ? { title: overlay.displayTitle ?? interpretation.journey.title }
-        : {}),
+      ...(title ? { title: redacted ? maskSensitiveText(title) : title } : {}),
       ...(interpretation.journey.workspace ? { workspace: interpretation.journey.workspace } : {}),
       ...(interpretation.journey.gitBranch ? { gitBranch: interpretation.journey.gitBranch } : {}),
       ...(interpretation.journey.modelProvider ? { modelProvider: interpretation.journey.modelProvider } : {}),
@@ -429,8 +463,10 @@ export class SqliteJourneyArchive implements JourneyArchive {
       presentation: { redacted, view: "review" }
     };
     assertStageDocument(stage);
+    const displayTitle = summary.title ?? title;
+    const summaryTitle = redacted && displayTitle ? maskSensitiveText(displayTitle) : displayTitle;
     return {
-      summary,
+      summary: summaryTitle !== undefined && summaryTitle !== summary.title ? { ...summary, title: summaryTitle } : summary,
       revisionId,
       interpretationId,
       interpretation,
@@ -484,6 +520,17 @@ export class SqliteJourneyArchive implements JourneyArchive {
       conditions.push("COALESCE(a.timestamp, j.started_at, j.updated_at) <= ?");
       values.push(options.until);
     }
+    const linked = this.database.prepare(`
+      SELECT j.id, r.id AS revision_id, i.id AS interpretation_id
+      FROM journeys j JOIN journey_revisions r ON r.id=j.latest_revision_id
+      JOIN interpretations i ON i.id=r.current_interpretation_id
+      LEFT JOIN review_overlays o ON o.journey_id=j.id
+      WHERE i.document_json='' AND (? IS NULL OR j.id=?) AND (? IS NULL OR j.source_agent=?)
+        AND (? IS NULL OR o.project_id=?)
+    `).all(options.journeyId ?? null, options.journeyId ?? null, options.sourceAgent ?? null,
+      options.sourceAgent ?? null, options.projectId ?? null, options.projectId ?? null);
+    // Each concurrent search owns its temporary in-memory index.
+    const referenceTable = linked.length ? `ref_${randomUUID().replaceAll("-", "")}` : undefined;
     const safeLimit = Math.max(1, Math.min(options.limit ?? 50, 200));
     values.push(safeLimit);
     const representativeOrder = match
@@ -494,21 +541,53 @@ export class SqliteJourneyArchive implements JourneyArchive {
       : "ranked.sort_time DESC, ranked.source_order DESC";
     let rows: unknown[];
     try {
-      rows = this.database.prepare(`
-        WITH matches AS MATERIALIZED (
-          SELECT
+      if (referenceTable) {
+        this.database.exec(`CREATE VIRTUAL TABLE temp.${referenceTable} USING fts5(
+            text_content, native_name, capabilities, activity_id UNINDEXED, interpretation_id UNINDEXED,
+            journey_id UNINDEXED, revision_id UNINDEXED, kind UNINDEXED, snippet UNINDEXED,
+            evidence_anchor UNINDEXED, timestamp UNINDEXED, source_order UNINDEXED)`);
+        const insert = this.database.prepare(`INSERT INTO temp.${referenceTable} VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+        for (const row of linked) {
+          const revisionId = String(row.revision_id);
+          const interpretationId = String(row.interpretation_id);
+          let document: InterpretationDocument;
+          try {
+            document = await this.loadInterpretation(revisionId, interpretationId, "");
+          } catch (error) {
+            if (!(error instanceof ReferenceUnavailableError) || options.journeyId) throw error;
+            continue;
+          }
+          for (const activity of document.activities) {
+            insert.run(searchableActivityText(activity), activity.nativeName ?? "", activity.toolCapabilities?.join(" ") ?? "",
+              activity.id, interpretationId, String(row.id), revisionId, activity.kind, activity.text ?? "",
+              activity.evidenceAnchor, activity.timestamp ?? null, activity.sourceOrder);
+          }
+        }
+      }
+      const matches = (table: string) => {
+        const liveTable = table === referenceTable;
+        const activity = liveTable ? "f" : "a";
+        const snippet = liveTable ? "f.snippet" : "a.text_content";
+        const where = conditions.join(" AND ").replace("activity_fts MATCH", `${table} MATCH`).replaceAll("a.", `${activity}.`);
+        return `SELECT
             f.journey_id, f.revision_id, f.interpretation_id, f.activity_id,
             j.source_agent, COALESCE(o.display_title, j.title) AS title,
-            a.kind, a.text_content, a.evidence_anchor,
-            ${match ? "bm25(activity_fts)" : "0"} AS relevance,
-            COALESCE(a.timestamp, j.started_at, j.updated_at) AS sort_time,
-            a.source_order
-          FROM activity_fts f
+            ${activity}.kind, ${snippet} AS text_content, ${activity}.evidence_anchor,
+            ${match ? `bm25(${table})` : "0"} AS relevance,
+            COALESCE(${activity}.timestamp, j.started_at, j.updated_at) AS sort_time,
+            ${activity}.source_order
+          FROM ${table} f
           JOIN journeys j ON j.id = f.journey_id
           JOIN journey_revisions r ON r.id = f.revision_id
-          JOIN activities a ON a.interpretation_id = f.interpretation_id AND a.activity_id = f.activity_id
+          ${liveTable ? "" : "JOIN activities a ON a.interpretation_id = f.interpretation_id AND a.activity_id = f.activity_id"}
           LEFT JOIN review_overlays o ON o.journey_id = j.id
-          WHERE ${conditions.join(" AND ")}
+          WHERE ${where}`;
+      };
+      const queryValues = referenceTable ? [...values.slice(0, -1), ...values] : values;
+      rows = this.database.prepare(`
+        WITH matches AS MATERIALIZED (
+          ${matches("activity_fts")}
+          ${referenceTable ? `UNION ALL ${matches(referenceTable)}` : ""}
         ),
         ranked AS (
           SELECT
@@ -537,9 +616,9 @@ export class SqliteJourneyArchive implements JourneyArchive {
         WHERE ranked.representative_rank = 1
         ORDER BY ${resultOrder}
         LIMIT ?
-      `).all(...values);
-    } catch {
-      return [];
+      `).all(...queryValues);
+    } finally {
+      if (referenceTable) this.database.exec(`DROP TABLE IF EXISTS temp.${referenceTable}`);
     }
     return rows.map((row) => {
       const value = row as Record<string, unknown>;
@@ -566,16 +645,18 @@ export class SqliteJourneyArchive implements JourneyArchive {
   async readSourceFile(revisionId: string, relativePath: string, redacted = true): Promise<Uint8Array | undefined> {
     this.assertOpen();
     const normalized = normalizeRelativePath(relativePath);
-    const row = this.database.prepare(`
-      SELECT object_hash FROM revision_files WHERE revision_id = ? AND relative_path = ?
-    `).get(revisionId, normalized) as Record<string, unknown> | undefined;
-    if (!row) return undefined;
-    const bytes = await this.objects.get(String(row.object_hash));
+    const reference = this.referenceFor(revisionId);
+    const file = reference?.files.find((item) => item.relativePath === normalized);
+    const row = this.database.prepare("SELECT object_hash FROM revision_files WHERE revision_id=? AND relative_path=?").get(revisionId, normalized);
+    if (!row && (!reference || !file)) return undefined;
+    const bytes = row ? await this.objects.get(String(row.object_hash)) : await this.readReference(reference!, file!);
     if (!redacted) return bytes;
     const text = textBytes(bytes);
-    return text === undefined
-      ? new TextEncoder().encode("[Binary Source Evidence is hidden while Presentation Redaction is enabled. Reveal explicitly to inspect raw bytes.]")
-      : new TextEncoder().encode(maskSensitiveText(text));
+    if (text === undefined) return new TextEncoder().encode("[Binary Source Evidence is hidden while Presentation Redaction is enabled. Reveal explicitly to inspect raw bytes.]");
+    const masked = maskSensitiveText(text);
+    if (masked !== text) return new TextEncoder().encode(masked);
+    // TextDecoder strips an optional UTF-8 BOM from the presentation.
+    return bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
   }
 
   async searchEvidence(revisionId: string, query: string, redacted = true): Promise<EvidenceSearchHitDocument[]> {
@@ -584,7 +665,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
     if (!needle) return [];
     const hits: EvidenceSearchHitDocument[] = [];
     for (const file of this.sourceFileRows(revisionId)) {
-      const bytes = await this.objects.get(file.hash);
+      const bytes = (await this.readSourceFile(revisionId, file.relativePath, false))!;
       const text = textBytes(bytes);
       if (text === undefined) continue;
       const lines = text.split(/\r?\n/u);
@@ -837,13 +918,12 @@ export class SqliteJourneyArchive implements JourneyArchive {
         message: `Search index mismatch: ${asNumber(orphanIndexRows.count)} orphaned and ${asNumber(missingIndexRows.count)} missing row(s)`
       });
     }
-    const interpretationRows = this.database.prepare("SELECT id, document_json FROM interpretations").all() as Array<Record<string, unknown>>;
+    const interpretationRows = this.database.prepare("SELECT i.id, i.document_json, i.revision_id, r.journey_id FROM interpretations i JOIN journey_revisions r ON r.id=i.revision_id").all() as Array<Record<string, unknown>>;
     for (const row of interpretationRows) {
       try {
-        const value: unknown = JSON.parse(String(row.document_json));
-        assertInterpretationDocument(value);
+        await this.loadInterpretation(String(row.revision_id), String(row.id), String(row.document_json));
       } catch (error) {
-        issues.push({ kind: "invalid-interpretation", message: `Interpretation ${String(row.id)}: ${error instanceof Error ? error.message : "invalid"}` });
+        issues.push({ kind: error instanceof ReferenceUnavailableError ? "reference-unavailable" : "invalid-interpretation", journeyId: String(row.journey_id), message: `Interpretation ${String(row.id)}: ${error instanceof Error ? error.message : "invalid"}` });
       }
     }
     return { checkedObjects: objectRows.length, checkedInterpretations: interpretationRows.length, issues };
@@ -981,7 +1061,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
     const rendererReferences = new Set<string>();
 
     for (const journeyId of uniqueIds) {
-      const summary = (await this.listJourneys()).find(({ id }) => id === journeyId);
+      const summary = this.findSummary(journeyId);
       if (!summary) throw new Error(`Journey does not exist: ${journeyId}`);
       const overlay = this.overlayFor(journeyId);
       if (overlay.rendererId) rendererReferences.add(overlay.rendererId);
@@ -997,22 +1077,21 @@ export class SqliteJourneyArchive implements JourneyArchive {
         const sourceFiles = [] as PortableArchiveDocument["journeys"][number]["revisions"][number]["sourceFiles"];
         for (const file of this.sourceFileRows(revision.id)) {
           const entry = packageEntryPath(journeyId, revision.id, file.relativePath);
-          const bytes = await this.objects.get(file.hash);
+          const bytes = (await this.readSourceFile(revision.id, file.relativePath, false))!;
           entries[entry] = bytes;
           sourceFiles.push({ relativePath: file.relativePath, entry, sha256: file.hash, size: file.size });
         }
-        const interpretations = this.database.prepare(`
+        const interpretations = await Promise.all(this.database.prepare(`
           SELECT id, provenance, document_json FROM interpretations WHERE revision_id = ? ORDER BY created_at, id
-        `).all(revision.id).map((row) => {
+        `).all(revision.id).map(async (row) => {
           const value = row as Record<string, unknown>;
-          const document = JSON.parse(String(value.document_json)) as InterpretationDocument;
-          assertInterpretationDocument(document);
+          const document = await this.loadInterpretation(revision.id, String(value.id), String(value.document_json));
           return {
             id: String(value.id),
             provenance: value.provenance === "external" ? "external" as const : "local" as const,
             document
           };
-        });
+        }));
         const observations = [] as PortableArchiveDocument["journeys"][number]["revisions"][number]["observations"];
         const observationRows = this.database.prepare(`
           SELECT observed_at, provenance_json, manifest_hash
@@ -1326,14 +1405,16 @@ export class SqliteJourneyArchive implements JourneyArchive {
     }
   }
 
-  private summarySql(): string {
+  private summarySql(filter = ""): string {
     return `
       SELECT
         j.id, j.source_agent, j.native_session_id,
-        COALESCE(o.display_title, j.title) AS title,
+        COALESCE(o.display_title, j.title, (
+          SELECT json_extract(ref.files_json, '$[0].relativePath') FROM reference_revisions ref WHERE ref.revision_id=r.id
+        )) AS title,
         j.workspace, j.source_agent_version, j.started_at, j.updated_at, j.latest_revision_id,
-        COUNT(a.activity_id) AS activity_count,
-        SUM(CASE WHEN a.kind = 'unclassified' THEN 1 ELSE 0 END) AS unclassified_count,
+        COALESCE(json_extract(i.reference_stats_json, '$.activityCount'),COUNT(a.activity_id)) AS activity_count,
+        COALESCE(json_extract(i.reference_stats_json, '$.unclassified'),SUM(CASE WHEN a.kind = 'unclassified' THEN 1 ELSE 0 END)) AS unclassified_count,
         parent.id AS parent_journey_id,
         o.project_id, p.name AS project_name, o.tags_json
       FROM journeys j
@@ -1343,6 +1424,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
       LEFT JOIN review_overlays o ON o.journey_id = j.id
       LEFT JOIN projects p ON p.id = o.project_id
       LEFT JOIN journeys parent ON parent.source_agent = j.source_agent AND parent.native_session_id = j.parent_native_session_id
+      ${filter}
       GROUP BY j.id
       ORDER BY COALESCE(j.started_at, j.updated_at) DESC
     `;
@@ -1376,7 +1458,59 @@ export class SqliteJourneyArchive implements JourneyArchive {
     };
   }
 
+  private referenceFor(revisionId: string) {
+    const row = this.database.prepare(`
+      SELECT f.root, f.files_json, j.source_agent, j.native_session_id
+      FROM reference_revisions f JOIN journey_revisions r ON r.id=f.revision_id
+      JOIN journeys j ON j.id=r.journey_id WHERE f.revision_id=?
+    `).get(revisionId);
+    if (!row) return undefined;
+    return {
+      root: String(row.root), sourceAgent: String(row.source_agent), nativeSessionId: String(row.native_session_id),
+      files: JSON.parse(String(row.files_json)) as Array<{ relativePath: string; hash: string; size: number }>
+    };
+  }
+
+  private async readReference(reference: { root: string; sourceAgent: string }, file: { relativePath: string; hash: string }) {
+    if (!this.referenceReader) throw new Error("Reference source reader is unavailable.");
+    let bytes: Uint8Array;
+    try {
+      bytes = await this.referenceReader.readFile(reference.sourceAgent, reference.root, file.relativePath);
+    } catch (error) {
+      throw new ReferenceUnavailableError(`Referenced source unavailable: ${file.relativePath}. ${error instanceof Error ? error.message : "Check the source root."}`);
+    }
+    if (createHash("sha256").update(bytes).digest("hex") !== file.hash) {
+      throw new ReferenceUnavailableError(`Referenced source changed: ${file.relativePath}. Scan the source again to open the new revision.`);
+    }
+    return bytes;
+  }
+
+  private async loadInterpretation(revisionId: string, id: string, document: string): Promise<InterpretationDocument> {
+    if (document) {
+      const parsed: unknown = JSON.parse(document);
+      assertInterpretationDocument(parsed);
+      return parsed;
+    }
+    const reference = this.referenceFor(revisionId);
+    if (!reference || !this.referenceReader) throw new Error("Reference source is unavailable.");
+    const files = [];
+    for (const file of reference.files) {
+      files.push({ relativePath: file.relativePath, bytes: await this.readReference(reference, file) });
+    }
+    let interpreted: InterpretationDocument;
+    try {
+      interpreted = await this.referenceReader.interpret(reference.sourceAgent, reference.nativeSessionId, files);
+    } catch (error) {
+      throw new ReferenceUnavailableError(`Cannot interpret referenced session: ${error instanceof Error ? error.message : "Check the installed adapter."}`);
+    }
+    const actual = hash(["interpretation", revisionId, interpreted.adapter.id, interpreted.adapter.version, interpreted.schemaVersion, stableJson(interpreted)]);
+    if (actual !== id) throw new ReferenceUnavailableError("Referenced interpretation changed. Scan the source again to use the installed adapter.");
+    return interpreted;
+  }
+
   private sourceFileRows(revisionId: string): Array<{ relativePath: string; hash: string; size: number }> {
+    const reference = this.referenceFor(revisionId);
+    if (reference) return reference.files;
     return this.database.prepare(`
       SELECT relative_path, object_hash, byte_size FROM revision_files WHERE revision_id = ? ORDER BY relative_path
     `).all(revisionId).map((file) => {
@@ -1388,7 +1522,9 @@ export class SqliteJourneyArchive implements JourneyArchive {
   private revisionRows(journeyId: string): RevisionSummaryDocument[] {
     return this.database.prepare(`
       SELECT r.id, r.source_fingerprint, r.captured_at, r.provenance_json, r.identity_conflict, r.current_interpretation_id,
-        (SELECT COUNT(*) FROM revision_files f WHERE f.revision_id = r.id) AS file_count,
+        COALESCE((SELECT json_array_length(files_json) FROM reference_revisions WHERE revision_id=r.id),
+          (SELECT COUNT(*) FROM revision_files f WHERE f.revision_id = r.id)) AS file_count,
+        EXISTS(SELECT 1 FROM reference_revisions WHERE revision_id=r.id) AS linked,
         (SELECT COUNT(*) FROM interpretations i WHERE i.revision_id = r.id) AS interpretation_count,
         (SELECT COUNT(*) FROM revision_observations ro WHERE ro.revision_id = r.id) AS observation_count
       FROM journey_revisions r WHERE r.journey_id = ? ORDER BY r.captured_at DESC, r.id DESC
@@ -1396,6 +1532,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
       const value = row as Record<string, unknown>;
       return {
         id: String(value.id),
+        storageMode: value.linked ? "reference" : "archive",
         sourceFingerprint: String(value.source_fingerprint),
         capturedAt: String(value.captured_at),
         currentInterpretationId: String(value.current_interpretation_id),
@@ -1415,7 +1552,10 @@ export class SqliteJourneyArchive implements JourneyArchive {
       FROM interpretations i WHERE i.revision_id = ? ORDER BY i.created_at DESC, i.id DESC
     `).all(revisionId).map((row) => {
       const value = row as Record<string, unknown>;
-      const interpretation = JSON.parse(String(value.document_json)) as InterpretationDocument;
+      const counts = value.reference_stats_json ? JSON.parse(String(value.reference_stats_json)) as {
+        activityCount: number; unclassified: number; malformed: number
+      } : undefined;
+      const interpretation = value.document_json ? JSON.parse(String(value.document_json)) as InterpretationDocument : undefined;
       return {
         id: String(value.id),
         adapterId: String(value.adapter_id),
@@ -1423,9 +1563,9 @@ export class SqliteJourneyArchive implements JourneyArchive {
         schemaVersion: String(value.schema_version),
         provenance: value.provenance === "external" ? "external" : "local",
         createdAt: String(value.created_at),
-        activityCount: asNumber(value.activity_count),
-        unclassifiedCount: interpretation.coverage.dispositions.filter(({ disposition }) => disposition === "unclassified").length,
-        malformedCount: interpretation.coverage.dispositions.filter(({ disposition }) => disposition === "malformed").length
+        activityCount: counts?.activityCount ?? asNumber(value.activity_count),
+        unclassifiedCount: counts?.unclassified ?? interpretation?.coverage.dispositions.filter(({ disposition }) => disposition === "unclassified").length ?? 0,
+        malformedCount: counts?.malformed ?? interpretation?.coverage.dispositions.filter(({ disposition }) => disposition === "malformed").length ?? 0
       };
     });
   }
@@ -1521,6 +1661,15 @@ export class SqliteJourneyArchive implements JourneyArchive {
     files: readonly { relativePath: string; bytes: Uint8Array }[],
     storedFiles: readonly { relativePath: string; hash: string }[]
   ): Promise<boolean> {
+    const reference = this.referenceFor(previousRevisionId);
+    if (reference) {
+      return reference.files.every((old) => {
+        if (storedFiles.some((file) => file.hash === old.hash)) return true;
+        const next = files.find((file) => file.relativePath === old.relativePath);
+        return next !== undefined && next.bytes.length >= old.size &&
+          createHash("sha256").update(next.bytes.subarray(0, old.size)).digest("hex") === old.hash;
+      });
+    }
     const previousRows = this.database.prepare(`
       SELECT relative_path, object_hash FROM revision_files WHERE revision_id = ?
     `).all(previousRevisionId) as Array<Record<string, unknown>>;

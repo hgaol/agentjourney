@@ -4,7 +4,7 @@
 
 AgentJourney is a local-only platform for preserving, reviewing, and replaying histories from Claude Code, OpenAI Codex CLI, Pi, and the standalone GitHub Copilot CLI.
 
-It passively scans approved history locations or imports selected native files. AgentJourney never launches, wraps, intercepts, or controls a coding agent. Source files remain read-only; exact Source Bundles are copied into an **unencrypted** independent archive.
+It passively scans approved history locations or imports selected native files. AgentJourney never launches, wraps, intercepts, or controls a coding agent. Reference mode reads approved source files on demand and checks their fingerprints. Snapshot mode preserves exact Source Bundles in an **unencrypted** independent archive. File imports use snapshots.
 
 ## Development
 

@@ -81,7 +81,7 @@ export function OverlayEditor(props: {
                 label="Display title"
                 value={title}
                 onChange={setTitle}
-                placeholder={props.journey.interpretation.journey.title ?? "Untitled journey"}
+                placeholder={props.journey.sourceTitle ?? "Untitled journey"}
                 isDisabled={save.isPending}
                 width="100%"
               />

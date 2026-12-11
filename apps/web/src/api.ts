@@ -109,6 +109,7 @@ export interface CaptureOutcome {
   results: CaptureCommitResultDocument[];
   pending: PendingEvidenceDocument[];
   skippedExcluded: number;
+  failures?: string[];
 }
 
 export interface CaptureExclusion {
@@ -181,10 +182,10 @@ export const api = {
   discover: (sourceAgent: string) =>
     request<DiscoveredJourneyDocument[]>(`/api/v1/sources/${encodeURIComponent(sourceAgent)}/discover`),
   revokeSource: (sourceAgent: string) => request<void>(`/api/v1/sources/${encodeURIComponent(sourceAgent)}/approval`, { method: "DELETE" }),
-  approveSource: (sourceAgent: string, root: string, scanPolicy: "manual" | "automatic" = "manual") =>
+  approveSource: (sourceAgent: string, root: string, scanPolicy: "manual" | "automatic" = "manual", storageMode?: "archive" | "reference") =>
     request<{ sourceAgent: string; root: string; scanPolicy: string }>(`/api/v1/sources/${encodeURIComponent(sourceAgent)}/approve`, {
       method: "POST",
-      body: JSON.stringify({ root, scanPolicy })
+      body: JSON.stringify({ root, scanPolicy, storageMode })
     }),
   capture: (sourceAgent: string, nativeSessionIds?: string[]) =>
     request<CaptureOutcome>("/api/v1/captures", { method: "POST", body: JSON.stringify({ sourceAgent, nativeSessionIds }) }),

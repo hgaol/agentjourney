@@ -19,21 +19,23 @@ interface SourceRootEdit {
   displayName: string;
   root: string;
   scanPolicy: "manual" | "automatic";
+  storageMode: "archive" | "reference";
 }
 
 function SourceRootDialog(props: {
   edit: SourceRootEdit;
   pending: boolean;
   onClose: () => void;
-  onSave: (root: string) => void;
+  onSave: (root: string, mode: "archive" | "reference") => void;
 }): React.ReactNode {
   const [root, setRoot] = useState(props.edit.root);
+  const [mode, setMode] = useState(props.edit.storageMode);
   const requestClose = (isOpen: boolean): void => {
     if (!isOpen && !props.pending) props.onClose();
   };
   return (
     <Dialog className="agentjourney-astryx-dialog" isOpen onOpenChange={requestClose} purpose="form" width={560} padding={0}>
-      <form className="agentjourney-astryx-form" onSubmit={(event) => { event.preventDefault(); if (root.trim()) props.onSave(root.trim()); }}>
+      <form className="agentjourney-astryx-form" onSubmit={(event) => { event.preventDefault(); if (root.trim()) props.onSave(root.trim(), mode); }}>
         <Layout
           height="auto"
           header={<DialogHeader title="Choose Source Root" subtitle={props.edit.displayName} {...(!props.pending ? { onOpenChange: requestClose } : {})} />}
@@ -47,6 +49,9 @@ function SourceRootDialog(props: {
                 hasAutoFocus
                 width="100%"
               />
+              <CheckboxInput label="Keep an independent archive snapshot" value={mode === "archive"}
+                onChange={(enabled) => setMode(enabled ? "archive" : "reference")}
+                description="Reference mode reads the approved files on demand. Changed or missing files require a new scan." />
             </LayoutContent>
           )}
           footer={(
@@ -78,7 +83,7 @@ export function SourcesPage(): React.ReactNode {
   const directoryInputRef = useRef<HTMLInputElement>(null);
 
   const approve = useMutation({
-    mutationFn: ({ sourceAgent, root, scanPolicy = "manual" }: { sourceAgent: string; root: string; scanPolicy?: "manual" | "automatic" }) => api.approveSource(sourceAgent, root, scanPolicy),
+    mutationFn: ({ sourceAgent, root, scanPolicy = "manual", storageMode }: { sourceAgent: string; root: string; scanPolicy?: "manual" | "automatic"; storageMode?: "reference" | "archive" }) => api.approveSource(sourceAgent, root, scanPolicy, storageMode),
     onSuccess: async () => {
       setRootEdit(undefined);
       await client.invalidateQueries({ queryKey: ["sources"] });
@@ -106,7 +111,8 @@ export function SourcesPage(): React.ReactNode {
     mutationFn: ({ sourceAgent, ids }: { sourceAgent: string; ids: string[] }) => api.capture(sourceAgent, ids),
     onSuccess: async (outcome) => {
       await Promise.all([client.invalidateQueries({ queryKey: ["journeys"] }), client.invalidateQueries({ queryKey: ["pending-evidence"] })]);
-      if (outcome.pending.length > 0) setError(`${outcome.pending.length} Source Bundle(s) were preserved as Pending Evidence.`);
+      if (outcome.failures?.length) setError(outcome.failures.join("\n"));
+      else if (outcome.pending.length > 0) setError(`${outcome.pending.length} Source Bundle(s) were preserved as Pending Evidence.`);
       else showToast({ body: "Selected Journeys captured", uniqueID: "journeys-captured" });
     }
   });
@@ -147,7 +153,7 @@ export function SourcesPage(): React.ReactNode {
         <h1>Source Roots</h1>
         <p className="lede narrow">Approve a folder for read-only discovery, or import native session files directly.</p>
       </header>
-      <div className="source-custody-banner"><Banner status="info" title="Local custody" description="Raw files are copied byte-for-byte into an unencrypted local archive only after you capture them." collapsible={false} /></div>
+      <div className="source-custody-banner"><Banner status="info" title="Local custody" description="Reference mode reads approved files in place. Snapshots and file imports preserve a copy in the unencrypted local archive." collapsible={false} /></div>
       {error && <Banner status="error" title="Source operation needs attention" description={error} collapsible={false} />}
       <section className="raw-import-panel" aria-labelledby="native-import-title">
         <div className="raw-import-copy">
@@ -211,7 +217,8 @@ export function SourcesPage(): React.ReactNode {
             sourceAgent: source.sourceAgent,
             displayName: source.displayName,
             root: source.approvedRoot ?? source.suggestedRoot,
-            scanPolicy: source.scanPolicy
+            scanPolicy: source.scanPolicy,
+            storageMode: source.storageMode ?? "archive"
           });
           return (
             <article className="source-card" key={source.sourceAgent}>
@@ -220,12 +227,12 @@ export function SourcesPage(): React.ReactNode {
                 <div className="source-copy">
                   <div className="source-heading"><h2>{source.displayName}</h2><span className={source.available ? "available" : "missing"}>{source.available ? "detected" : "not found"}</span></div>
                   <code>{source.approvedRoot ?? source.suggestedRoot}</code>
-                  <small>{source.adapterId} · {source.adapterVersion} · {source.scanPolicy} scan</small>
+                  <small>{source.adapterId} · {source.adapterVersion} · {source.scanPolicy} scan · {source.storageMode ?? "archive"}</small>
                 </div>
                 <div className="source-actions agentjourney-astryx-inline-actions">
                   {!source.approved ? (
                     <>
-                      <Button label="Approve suggested" variant="secondary" size="sm" isDisabled={!source.available || approve.isPending} onClick={() => approve.mutate({ sourceAgent: source.sourceAgent, root: source.suggestedRoot })} />
+                      <Button label="Approve suggested" variant="secondary" size="sm" isDisabled={!source.available || approve.isPending} onClick={() => approve.mutate({ sourceAgent: source.sourceAgent, root: source.suggestedRoot, storageMode: "reference" })} />
                       <Button label="Choose root" variant="ghost" size="sm" onClick={editRoot} />
                     </>
                   ) : (
@@ -277,7 +284,7 @@ export function SourcesPage(): React.ReactNode {
           edit={rootEdit}
           pending={approve.isPending}
           onClose={() => setRootEdit(undefined)}
-          onSave={(root) => approve.mutate({ sourceAgent: rootEdit.sourceAgent, root, scanPolicy: rootEdit.scanPolicy })}
+          onSave={(root, storageMode) => approve.mutate({ sourceAgent: rootEdit.sourceAgent, root, storageMode, scanPolicy: rootEdit.scanPolicy })}
         />
       )}
     </main>

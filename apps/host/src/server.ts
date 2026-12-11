@@ -4,6 +4,8 @@ import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { unzipSync } from "fflate";
 import { compareInterpretations } from "@agentjourney/activity-graph";
+import type { JourneyDetailDocument } from "@agentjourney/contracts";
+import { maskSensitiveText } from "@agentjourney/archive";
 import type { JourneyArchive, ReviewOverlayUpdate, SearchOptions } from "@agentjourney/archive";
 import { builtInStylePacks, rendererForSourceAgent } from "@agentjourney/builtin-renderers";
 import { createPresentationData, renderPresentationDocument } from "@agentjourney/portability";
@@ -112,13 +114,16 @@ export async function createServer(dependencies: ServerDependencies): Promise<Fa
 
   app.post("/api/v1/sources/:sourceAgent/approve", async (request, reply) => {
     const { sourceAgent } = request.params as { sourceAgent: string };
-    const body = request.body as { root?: unknown; scanPolicy?: unknown } | null;
+    const body = request.body as { root?: unknown; scanPolicy?: unknown; storageMode?: unknown } | null;
     if (typeof body?.root !== "string" || !body.root) return reply.code(400).send({ error: "root_required" });
+    if (body.storageMode !== undefined && body.storageMode !== "archive" && body.storageMode !== "reference") return reply.code(400).send({ error: "invalid_storage_mode" });
+    const existingRoot = dependencies.settings.rootFor(sourceAgent);
+    const storageMode = body.storageMode ?? (existingRoot ? existingRoot.storageMode ?? "archive" : "reference");
     const scanPolicy = body.scanPolicy === "automatic" ? "automatic" : "manual";
     try {
       const source = await FilesystemSource.open(body.root);
-      await dependencies.settings.approveSourceRoot({ sourceAgent, root: source.rootId, scanPolicy });
-      return reply.code(201).send({ sourceAgent, root: source.rootId, scanPolicy });
+      await dependencies.settings.approveSourceRoot({ sourceAgent, root: source.rootId, scanPolicy, storageMode });
+      return reply.code(201).send({ sourceAgent, root: source.rootId, scanPolicy, storageMode });
     } catch (error) {
       return reply.code(400).send({ error: "invalid_source_root", message: errorMessage(error) });
     }
@@ -167,7 +172,23 @@ export async function createServer(dependencies: ServerDependencies): Promise<Fa
       ...(query.interpretationId ? { interpretationId: query.interpretationId } : {}),
       redacted: query.reveal !== "true"
     });
-    return journey ?? reply.code(404).send({ error: "journey_not_found" });
+    if (!journey) return reply.code(404).send({ error: "journey_not_found" });
+    const sourceTitle = journey.interpretation.journey.title;
+    return {
+      summary: journey.summary,
+      revisionId: journey.revisionId,
+      interpretationId: journey.interpretationId,
+      coverage: journey.interpretation.coverage,
+      ...(sourceTitle !== undefined && {
+        sourceTitle: journey.stage.presentation.redacted ? maskSensitiveText(sourceTitle) : sourceTitle
+      }),
+      stage: journey.stage,
+      sourceFiles: journey.sourceFiles,
+      revisions: journey.revisions,
+      interpretations: journey.interpretations,
+      overlay: journey.overlay,
+      sensitiveFindings: journey.sensitiveFindings
+    } satisfies JourneyDetailDocument;
   });
 
   app.post("/api/v1/journeys/:journeyId/reinterpret", async (request, reply) => {
@@ -205,19 +226,18 @@ export async function createServer(dependencies: ServerDependencies): Promise<Fa
     const { journeyId } = request.params as { journeyId: string };
     const query = request.query as { revisionId?: string; path?: string; reveal?: string };
     if (!query.revisionId || !query.path) return reply.code(400).send({ error: "revision_and_path_required" });
-    const journey = await dependencies.archive.getJourney(journeyId, { revisionId: query.revisionId });
-    if (!journey) return reply.code(404).send({ error: "journey_not_found" });
+    if (!dependencies.archive.hasRevision(journeyId, query.revisionId)) return reply.code(404).send({ error: "journey_not_found" });
     const bytes = await dependencies.archive.readSourceFile(query.revisionId, query.path, query.reveal !== "true");
     if (!bytes) return reply.code(404).send({ error: "evidence_file_not_found" });
     reply.type("text/plain; charset=utf-8");
-    return reply.send(Buffer.from(bytes));
+    return reply.send(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   });
 
   app.get("/api/v1/journeys/:journeyId/evidence/search", async (request, reply) => {
     const { journeyId } = request.params as { journeyId: string };
     const query = request.query as { revisionId?: string; q?: string; reveal?: string };
     if (!query.revisionId || !query.q) return reply.code(400).send({ error: "revision_and_query_required" });
-    if (!(await dependencies.archive.getJourney(journeyId, { revisionId: query.revisionId }))) {
+    if (!dependencies.archive.hasRevision(journeyId, query.revisionId)) {
       return reply.code(404).send({ error: "journey_not_found" });
     }
     return dependencies.archive.searchEvidence(query.revisionId, query.q, query.reveal !== "true");
@@ -344,7 +364,7 @@ export async function createServer(dependencies: ServerDependencies): Promise<Fa
       const bytes = await dependencies.archive.exportJourneyPackage([journeyId]);
       reply.header("content-disposition", `attachment; filename=\"${journeyId.slice(0, 12)}.agentjourney\"`);
       reply.type("application/vnd.agentjourney+zip");
-      return reply.send(Buffer.from(bytes));
+      return reply.send(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
     } catch (error) {
       return reply.code(400).send({ error: "package_export_failed", message: errorMessage(error) });
     }

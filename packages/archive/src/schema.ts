@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS journey_revisions (
   UNIQUE(journey_id, source_fingerprint)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS reference_revisions (
+  revision_id TEXT PRIMARY KEY REFERENCES journey_revisions(id) ON DELETE CASCADE,
+  root TEXT NOT NULL,
+  files_json TEXT NOT NULL
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS revision_observations (
   id TEXT PRIMARY KEY,
   revision_id TEXT NOT NULL REFERENCES journey_revisions(id) ON DELETE CASCADE,
