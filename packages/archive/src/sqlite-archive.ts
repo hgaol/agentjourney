@@ -316,7 +316,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
         ON CONFLICT(revision_id, relative_path) DO NOTHING
       `);
       if (capture.referenceRoot) {
-        if (!existingRevision || !existingInterpretation || this.referenceFor(revisionId)) {
+        if (!existingRevision || !existingInterpretation || this.database.prepare("SELECT 1 FROM reference_revisions WHERE revision_id=?").get(revisionId)) {
           this.database.prepare(`
             INSERT INTO reference_revisions(revision_id, root, files_json) VALUES (?, ?, ?)
             ON CONFLICT(revision_id) DO UPDATE SET root=excluded.root, files_json=excluded.files_json
@@ -352,9 +352,11 @@ export class SqliteJourneyArchive implements JourneyArchive {
       const promoted = !capture.referenceRoot && existingInterpretation &&
         this.database.prepare("UPDATE interpretations SET document_json=?, reference_stats_json=NULL WHERE id=? AND document_json=''")
           .run(interpretationJson, interpretationId).changes;
-      if (!capture.referenceRoot && this.referenceFor(revisionId) &&
-          !this.database.prepare("SELECT 1 FROM interpretations WHERE revision_id=? AND document_json=''").get(revisionId)) {
-        this.database.prepare("DELETE FROM reference_revisions WHERE revision_id=?").run(revisionId);
+      if (!capture.referenceRoot) {
+        this.database.prepare(`
+          DELETE FROM reference_revisions WHERE revision_id=?
+            AND NOT EXISTS (SELECT 1 FROM interpretations WHERE revision_id=? AND document_json='')
+        `).run(revisionId, revisionId);
       }
       if (referenceOnly && !existingInterpretation) {
         const counts = {
@@ -486,40 +488,6 @@ export class SqliteJourneyArchive implements JourneyArchive {
       : optionsOrQuery;
     const match = options.query ? ftsQuery(options.query) : "";
     if (options.query && !match) return [];
-    const conditions = ["j.latest_revision_id = f.revision_id", "r.current_interpretation_id = f.interpretation_id"];
-    const values: Array<string | number> = [];
-    if (match) {
-      conditions.push("activity_fts MATCH ?");
-      values.push(match);
-    }
-    if (options.sourceAgent) {
-      conditions.push("j.source_agent = ?");
-      values.push(options.sourceAgent);
-    }
-    if (options.kind) {
-      conditions.push("a.kind = ?");
-      values.push(options.kind);
-    }
-    if (options.capability) {
-      conditions.push("(' ' || f.capabilities || ' ') LIKE ?");
-      values.push(`% ${options.capability} %`);
-    }
-    if (options.projectId) {
-      conditions.push("o.project_id = ?");
-      values.push(options.projectId);
-    }
-    if (options.journeyId) {
-      conditions.push("j.id = ?");
-      values.push(options.journeyId);
-    }
-    if (options.from) {
-      conditions.push("COALESCE(a.timestamp, j.started_at, j.updated_at) >= ?");
-      values.push(options.from);
-    }
-    if (options.until) {
-      conditions.push("COALESCE(a.timestamp, j.started_at, j.updated_at) <= ?");
-      values.push(options.until);
-    }
     const linked = this.database.prepare(`
       SELECT j.id, r.id AS revision_id, i.id AS interpretation_id
       FROM journeys j JOIN journey_revisions r ON r.id=j.latest_revision_id
@@ -532,7 +500,6 @@ export class SqliteJourneyArchive implements JourneyArchive {
     // Each concurrent search owns its temporary in-memory index.
     const referenceTable = linked.length ? `ref_${randomUUID().replaceAll("-", "")}` : undefined;
     const safeLimit = Math.max(1, Math.min(options.limit ?? 50, 200));
-    values.push(safeLimit);
     const representativeOrder = match
       ? "relevance ASC, CASE WHEN text_content = '' THEN 1 ELSE 0 END, source_order ASC"
       : "sort_time DESC, source_order DESC";
@@ -564,26 +531,41 @@ export class SqliteJourneyArchive implements JourneyArchive {
           }
         }
       }
+      const bindings: string[] = [];
       const matches = (table: string) => {
         const liveTable = table === referenceTable;
         const activity = liveTable ? "f" : "a";
         const snippet = liveTable ? "f.snippet" : "a.text_content";
-        const where = conditions.join(" AND ").replace("activity_fts MATCH", `${table} MATCH`).replaceAll("a.", `${activity}.`);
+        const time = `COALESCE(${activity}.timestamp, j.started_at, j.updated_at)`;
+        const conditions = ["j.latest_revision_id = f.revision_id", "r.current_interpretation_id = f.interpretation_id"];
+        const filter = (predicate: string, value: string | undefined) => {
+          if (value) {
+            conditions.push(predicate);
+            bindings.push(value);
+          }
+        };
+        filter(`${table} MATCH ?`, match);
+        filter("j.source_agent = ?", options.sourceAgent);
+        filter(`${activity}.kind = ?`, options.kind);
+        filter("(' ' || f.capabilities || ' ') LIKE ?", options.capability && `% ${options.capability} %`);
+        filter("o.project_id = ?", options.projectId);
+        filter("j.id = ?", options.journeyId);
+        filter(`${time} >= ?`, options.from);
+        filter(`${time} <= ?`, options.until);
         return `SELECT
             f.journey_id, f.revision_id, f.interpretation_id, f.activity_id,
             j.source_agent, COALESCE(o.display_title, j.title) AS title,
             ${activity}.kind, ${snippet} AS text_content, ${activity}.evidence_anchor,
             ${match ? `bm25(${table})` : "0"} AS relevance,
-            COALESCE(${activity}.timestamp, j.started_at, j.updated_at) AS sort_time,
+            ${time} AS sort_time,
             ${activity}.source_order
           FROM ${table} f
           JOIN journeys j ON j.id = f.journey_id
           JOIN journey_revisions r ON r.id = f.revision_id
           ${liveTable ? "" : "JOIN activities a ON a.interpretation_id = f.interpretation_id AND a.activity_id = f.activity_id"}
           LEFT JOIN review_overlays o ON o.journey_id = j.id
-          WHERE ${where}`;
+          WHERE ${conditions.join(" AND ")}`;
       };
-      const queryValues = referenceTable ? [...values.slice(0, -1), ...values] : values;
       rows = this.database.prepare(`
         WITH matches AS MATERIALIZED (
           ${matches("activity_fts")}
@@ -616,7 +598,7 @@ export class SqliteJourneyArchive implements JourneyArchive {
         WHERE ranked.representative_rank = 1
         ORDER BY ${resultOrder}
         LIMIT ?
-      `).all(...queryValues);
+      `).all(...bindings, safeLimit);
     } finally {
       if (referenceTable) this.database.exec(`DROP TABLE IF EXISTS temp.${referenceTable}`);
     }
@@ -645,11 +627,16 @@ export class SqliteJourneyArchive implements JourneyArchive {
   async readSourceFile(revisionId: string, relativePath: string, redacted = true): Promise<Uint8Array | undefined> {
     this.assertOpen();
     const normalized = normalizeRelativePath(relativePath);
-    const reference = this.referenceFor(revisionId);
-    const file = reference?.files.find((item) => item.relativePath === normalized);
     const row = this.database.prepare("SELECT object_hash FROM revision_files WHERE revision_id=? AND relative_path=?").get(revisionId, normalized);
-    if (!row && (!reference || !file)) return undefined;
-    const bytes = row ? await this.objects.get(String(row.object_hash)) : await this.readReference(reference!, file!);
+    let bytes: Uint8Array;
+    if (row) {
+      bytes = await this.objects.get(String(row.object_hash));
+    } else {
+      const reference = this.referenceFor(revisionId);
+      const file = reference?.files.find((item) => item.relativePath === normalized);
+      if (!reference || !file) return undefined;
+      bytes = await this.readReference(reference, file);
+    }
     if (!redacted) return bytes;
     const text = textBytes(bytes);
     if (text === undefined) return new TextEncoder().encode("[Binary Source Evidence is hidden while Presentation Redaction is enabled. Reveal explicitly to inspect raw bytes.]");

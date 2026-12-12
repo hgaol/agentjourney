@@ -1,6 +1,6 @@
 {
   "name": "agentjourney",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": false,
   "description": "Local-first forensic review and replay for coding-agent histories",
   "license": "Apache-2.0",

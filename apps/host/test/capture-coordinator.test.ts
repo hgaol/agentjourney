@@ -53,9 +53,13 @@ describe("CaptureCoordinator", () => {
     coordinator = new CaptureCoordinator(adapters, archive, settings, new EventHub());
     expect((await archive.getJourney(journeyId))?.stage.activities.some((item) => item.text === marker)).toBe(true);
     expect((await archive.listJourneys())[0]?.activityCount).toBeGreaterThan(0);
-    const [globalHits, journeyHits] = await Promise.all([archive.search(marker), archive.search({query: marker, journeyId})]);
+    const [globalHits, journeyHits] = await Promise.all([
+      archive.search(marker),
+      archive.search({ query: marker, journeyId, sourceAgent: "pi", kind: "human-input", limit: 1 })
+    ]);
     expect(globalHits[0]?.journeyId).toBe(journeyId);
     expect(journeyHits[0]?.journeyId).toBe(journeyId);
+    expect(await archive.search({ query: marker, journeyId, kind: "agent-output" })).toEqual([]);
     expect((await archive.searchEvidence(revisionId, marker)).length).toBeGreaterThan(0);
     const portable = await archive.exportJourneyPackage([journeyId]);
     const destination = await SqliteJourneyArchive.open(path.join(root, "imported"));

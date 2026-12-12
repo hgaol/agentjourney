@@ -2,6 +2,11 @@
 
 All notable changes to the public AgentJourney package will be documented here.
 
+## 0.2.3 — 2026-12-12
+
+- Snapshot evidence reads skip the reference manifest lookup. Saving a capture also avoids decoding the manifest to check whether a reference exists.
+- Simplified how archive search applies filters across snapshot and referenced sessions.
+
 ## 0.2.2 — 2026-12-11
 
 - Open local sessions by reference. The Sources page defaults newly approved roots to reference mode. Choose **Keep an independent archive snapshot** to preserve history after source files change. Existing approvals and file imports use snapshots.
