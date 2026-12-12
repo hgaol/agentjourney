@@ -12,8 +12,10 @@ Requirements: Node.js 22.19+ and pnpm 10+. Local MP4 export uses Playwright Chro
 
 ```bash
 pnpm install
-pnpm dev
+make dev
 ```
+
+You can also start both services with `pnpm dev` if Make is unavailable.
 
 Open <http://127.0.0.1:4317/>. The local host redirects to the Vite UI with a local bootstrap token. Opening Vite's `http://127.0.0.1:5173/` URL directly also routes through the host automatically.
 

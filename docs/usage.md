@@ -4,8 +4,10 @@
 
 ```bash
 pnpm install
-pnpm dev
+make dev
 ```
+
+You can also start both services with `pnpm dev` if Make is unavailable.
 
 Open <http://127.0.0.1:4317/> rather than the Vite port directly. The host establishes the authenticated local browser session and redirects to the Platform Shell.
 
