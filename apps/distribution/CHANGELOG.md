@@ -2,6 +2,12 @@
 
 All notable changes to the public AgentJourney package will be documented here.
 
+## 0.2.4 — 2026-12-13
+
+- Preview sessions and search matches from the desktop inbox. Opening a transcript preserves the inbox filters and scroll position. Collapse or expand the inbox at its edge.
+- Open Transcript, Navigate, and Inspector together. Panels sit side by side on desktop and stack on smaller screens. Replay opens a full-screen timeline.
+- Review consecutive unclassified events as a collapsible group. A direct activity link expands the group containing the selected record.
+
 ## 0.2.3 — 2026-12-12
 
 - Snapshot evidence reads skip the reference manifest lookup. Saving a capture also avoids decoding the manifest to check whether a reference exists.
