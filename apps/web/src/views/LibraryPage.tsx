@@ -157,7 +157,7 @@ export function LibraryPage({ journeyId }: { journeyId: string | undefined }): R
 
   return (
     <>
-    <section aria-label="Session inbox" className="page library-page">
+    <section id="session-inbox" aria-label="Session inbox" className="page library-page">
       <header className="archive-heading">
         <h1>Journeys</h1>
         <Link to="/sources" className="primary-button archive-add"><span aria-hidden="true">+</span> Add sessions</Link>

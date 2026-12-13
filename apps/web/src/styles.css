@@ -434,7 +434,15 @@ code, pre { font-family: var(--font-mono); }
 .inbox-layout .archive-filters[data-expanded="false"] { display: none; }
 .inbox-layout .archive-filter-fields { grid-template-columns: repeat(auto-fit, minmax(min(145px,100%),1fr)); }
 .inbox-layout .journey-card[aria-current="page"] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.inbox-toggle { display: none; margin-inline-start: auto; }
 @media (min-width: 841px) {
+  .app-shell:has(.inbox-preview, .inbox-layout[data-reading="true"]) .inbox-toggle { display: inline-flex; }
+  .app-shell[data-sidebar-hidden="true"] .inbox-layout:is(:has(.inbox-preview), [data-reading="true"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell[data-sidebar-hidden="true"] .inbox-layout:is(:has(.inbox-preview), [data-reading="true"]) > .library-page {
+    display: none;
+  }
   .inbox-layout:has(.inbox-preview), .inbox-layout[data-reading="true"] { grid-template-columns: clamp(250px, 25vw, 365px) minmax(0, 1fr); }
   .inbox-layout .library-page { width: 100%; padding: 16px 12px; border-right: 1px solid var(--border); }
   .inbox-layout .archive-heading h1 { font-size: 21px; }

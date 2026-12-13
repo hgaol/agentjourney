@@ -95,6 +95,14 @@ test("keeps inbox search and scroll position through reading and replay", async 
   const offset = await inbox.evaluate((el) => el.scrollTop);
   await row.click();
   await expect(page.getByLabel("Terminal session replay")).toBeVisible();
+  const transcript = page.getByLabel("Terminal session replay");
+  const width = await transcript.evaluate((element) => element.clientWidth);
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(inbox).toBeHidden();
+  await expect.poll(() => transcript.evaluate((element) => element.clientWidth)).toBeGreaterThan(width);
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(query).toHaveValue("greeting");
+  await expect.poll(() => inbox.evaluate((el) => el.scrollTop)).toBe(offset);
   await page.getByRole("button", { name: "REPLAY", exact: true }).click();
   await expect(inbox).toBeHidden();
   await page.getByRole("button", { name: "REVIEW", exact: true }).click();

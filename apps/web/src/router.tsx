@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import {
   Link,
   Outlet,
@@ -25,8 +25,9 @@ interface RouterContext {
 
 function Shell(): React.ReactNode {
   useArchiveEvents();
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-sidebar-hidden={sidebarHidden}>
       <header className="app-header">
         <Link to="/" className="brand">
           <span className="brand-orbit" aria-hidden="true"><i /><i /><i /></span>
@@ -37,6 +38,11 @@ function Shell(): React.ReactNode {
           <Link to="/sources" activeProps={{ className: "active" }}>Sources</Link>
           <Link to="/settings" activeProps={{ className: "active" }}>Settings</Link>
         </nav>
+        <button type="button" className="secondary-button inbox-toggle"
+          aria-controls="session-inbox" aria-expanded={!sidebarHidden}
+          onClick={() => setSidebarHidden((hidden) => !hidden)}>
+          {sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+        </button>
       </header>
       <Outlet />
     </div>
