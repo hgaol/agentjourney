@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import {
   Link,
   Outlet,
+  useMatch,
   createRootRouteWithContext,
   createRoute,
   createRouter
@@ -43,10 +44,23 @@ function Shell(): React.ReactNode {
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({ component: Shell });
-const libraryRoute = createRoute({
+function InboxLayout(): React.ReactNode {
+  const selected = useMatch({ from: "/_inbox/journeys/$journeyId", shouldThrow: false });
+  return <div className="inbox-layout" data-reading={Boolean(selected)}>
+    {lazyRoute(<LibraryPage journeyId={selected?.params.journeyId} />)}
+    <Outlet />
+  </div>;
+}
+
+const inboxRoute = createRoute({
   getParentRoute: () => rootRoute,
+  id: "_inbox",
+  component: InboxLayout
+});
+const libraryRoute = createRoute({
+  getParentRoute: () => inboxRoute,
   path: "/",
-  component: () => lazyRoute(<LibraryPage />)
+  component: () => null
 });
 const sourcesRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -54,7 +68,7 @@ const sourcesRoute = createRoute({
   component: () => lazyRoute(<SourcesPage />)
 });
 const journeyRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => inboxRoute,
   path: "/journeys/$journeyId",
   validateSearch: (search: Record<string, unknown>): { revisionId?: string; interpretationId?: string; activityId?: string } => ({
     ...(typeof search.revisionId === "string" && search.revisionId ? { revisionId: search.revisionId } : {}),
@@ -68,7 +82,7 @@ const settingsRoute = createRoute({
   path: "/settings",
   component: () => lazyRoute(<SettingsPage />)
 });
-const routeTree = rootRoute.addChildren([libraryRoute, sourcesRoute, journeyRoute, settingsRoute]);
+const routeTree = rootRoute.addChildren([inboxRoute.addChildren([libraryRoute, journeyRoute]), sourcesRoute, settingsRoute]);
 
 export const router = createRouter({ routeTree, context: { queryClient: undefined! } });
 

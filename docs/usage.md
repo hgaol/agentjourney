@@ -31,6 +31,8 @@ The raw-import controls accept files or directories without creating a persisten
 
 ## Journey library
 
+On desktop, the inbox previews the first session or matching activity beside the results. Open a row to read the full transcript. The inbox keeps your query, filters, and list position as you switch sessions. On smaller screens, use the back arrow to return to the list.
+
 Global Search supports:
 
 - ordinary lexical terms;
@@ -42,7 +44,7 @@ Search indexes Canonical Activity, not arbitrary Source Bundle bytes. Exact Evid
 
 ## Journey review
 
-A Journey opens as a Terminal Replay Debugger. The center pane is the source-styled terminal transcript; the left rail navigates Agent Threads, Turns, revisions, and Interpretations; the right rail inspects the selected Activity and opens exact evidence; the bottom dock controls timestamp-driven Replay.
+A Journey opens in **Review**. Choose **Navigate** for threads, turns, bookmarks, revisions, and interpretations. Choose **Inspector** for the selected activity, its evidence, and journey tools. Expand a group of unclassified events to inspect individual records. **Replay** opens the full-screen timeline and playback controls. Select **Review** to return to reading.
 
 The workspace identifies Source Agent, agent version, Model Provider, Model, Git branch, Native Session Identity, Journey Revision, and Interpretation. Unknown metadata remains unknown rather than being inferred.
 

@@ -425,3 +425,33 @@ code, pre { font-family: var(--font-mono); }
 @media (prefers-reduced-motion: reduce) {
   .journey-card { transition: none; }
 }
+
+/* Keep the inbox mounted while the selected journey changes. */
+.inbox-layout { display: grid; height: calc(100dvh - var(--shell-height)); min-height: 0; }
+.inbox-layout .library-page { overflow: auto; overscroll-behavior: contain; }
+.inbox-layout .archive-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "toolbar" "filters" "results"; }
+.inbox-layout .archive-filter-toggle { display: inline-flex; }
+.inbox-layout .archive-filters[data-expanded="false"] { display: none; }
+.inbox-layout .archive-filter-fields { grid-template-columns: repeat(auto-fit, minmax(min(145px,100%),1fr)); }
+.inbox-layout .journey-card[aria-current="page"] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+@media (min-width: 841px) {
+  .inbox-layout:has(.inbox-preview), .inbox-layout[data-reading="true"] { grid-template-columns: clamp(250px, 25vw, 365px) minmax(0, 1fr); }
+  .inbox-layout .library-page { width: 100%; padding: 16px 12px; border-right: 1px solid var(--border); }
+  .inbox-layout .archive-heading h1 { font-size: 21px; }
+  .inbox-layout .journey-list-head,
+  .inbox-layout .journey-card-arrow,
+  .inbox-layout .card-stats { display: none; }
+  .inbox-layout .journey-card { grid-template-columns: 1fr auto; gap: 6px; }
+  .inbox-layout .journey-identity { grid-column: 1 / -1; }
+}
+@media (max-width: 840px) {
+  .inbox-layout[data-reading="true"] > .library-page { display: none; }
+}
+
+.inbox-preview { min-width: 0; overflow: auto; padding: clamp(24px,4vw,64px); background: var(--panel); }
+.inbox-preview > * { max-width: 78ch; margin: 0 auto; }
+.inbox-preview header { padding-bottom: 24px; border-bottom: 1px solid var(--border); }
+.inbox-preview h2 { margin: 8px 0 16px; line-height: 1.25; overflow-wrap: anywhere; }
+.inbox-preview section { padding: 20px 0; border-bottom: 1px solid var(--border); }
+.inbox-preview section strong { color: var(--accent); font-size: 12px; }
+.inbox-preview p { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }

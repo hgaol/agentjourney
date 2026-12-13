@@ -313,3 +313,23 @@
   .terminal-transport button { padding-inline: 5px; }
   .terminal-transport .terminal-play { min-width: 28px; }
 }
+
+.terminal-journey-page { position: relative; z-index: auto; min-height: 0; grid-template-rows: auto auto minmax(0,1fr) auto; }
+.terminal-route-loading { position: static; }
+.terminal-journey-page[data-view="replay"] { position: fixed; z-index: 40; inset: 0; }
+.reader-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; }
+.reader-controls .terminal-panel-switch { display: flex; gap: 4px; padding: 0; }
+.reader-controls .terminal-mode-switch button { cursor: pointer; border: 0; border-radius: 4px; font: 650 11px var(--font-body); }
+.reader-controls button:is(.active,[aria-pressed="true"]) { background: var(--accent-soft); color: var(--accent); }
+@media (min-width: 841px) {
+  .terminal-workbench { grid-template-columns: minmax(0, 1fr); padding: 0 8px 8px; }
+  .terminal-navigation-rail,.terminal-activity-inspector { display: none; }
+  [data-workbench-pane="navigation"] .terminal-workbench { grid-template-columns: minmax(160px,25%) minmax(0,1fr); }
+  [data-workbench-pane="navigation"] .terminal-navigation-rail,
+  [data-workbench-pane="inspector"] .terminal-activity-inspector { display: block; }
+  [data-workbench-pane="inspector"] .terminal-workbench { grid-template-columns: minmax(0,1fr) minmax(200px,30%); }
+  .terminal-session-commandbar { grid-template-columns: auto minmax(90px,1fr) minmax(110px,.8fr) auto auto; }
+  .terminal-agent-glyph { display: none; }
+}
+.app-shell:has(.terminal-journey-page[data-view="replay"]) > .app-header,
+.inbox-layout:has(.terminal-journey-page[data-view="replay"]) > .library-page { display: none; }

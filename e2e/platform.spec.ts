@@ -46,12 +46,14 @@ test("opening the Vite URL directly completes local authorization", async ({ bro
 test("reviews and re-renders a captured Journey", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Journeys", exact: true })).toBeVisible();
-  await expect(page.getByText("Read the greeting file.")).toBeVisible();
-  await page.getByText("Read the greeting file.").click();
+  await expect(page.locator(".journey-card").filter({ hasText: "Read the greeting file." })).toBeVisible();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
 
   await expect(page.getByTestId("terminal-replay-debugger")).toBeVisible();
   await expect(page.locator(".terminal-session-title strong")).toHaveText("Read the greeting file.");
   await expect(page.getByLabel("Terminal session replay")).toBeVisible();
+  await expect(page.getByLabel("Replay playhead")).toBeHidden();
+  await expect(page.getByLabel("Session inbox")).toBeInViewport();
   const stage = page.locator("div.journey-stage");
   await expect(stage.getByText("The file contains the greeting constant.", { exact: true })).toBeVisible();
   await expect(stage).toHaveAccessibleName("Pi Journey Stage");
@@ -74,17 +76,64 @@ test("reviews and re-renders a captured Journey", async ({ page }) => {
   await expect(page.locator(".terminal-play")).toHaveText("Ⅱ");
   await expect(page.locator(".terminal-transport > span")).not.toContainText("1/");
   await page.locator(".terminal-play").click();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "Evidence" }).click();
   await expect(page.getByRole("dialog", { name: "Source Evidence inspector" })).toBeVisible();
   await expect(page.getByText("Exact Source Bundle")).toBeVisible();
 });
 
+test("keeps inbox search and scroll position through reading and replay", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 520 });
+  await page.goto("/");
+  const inbox = page.getByRole("region", { name: "Session inbox" });
+  const query = inbox.getByRole("textbox", { name: "Search canonical activity" });
+  await query.fill("greeting");
+  const preview = page.getByRole("region", { name: "Session preview" });
+  await expect(preview.getByRole("link", { name: "Open matching activity" })).toBeVisible();
+  const row = inbox.locator(".search-journey-card").last();
+  await row.scrollIntoViewIfNeeded();
+  const offset = await inbox.evaluate((el) => el.scrollTop);
+  await row.click();
+  await expect(page.getByLabel("Terminal session replay")).toBeVisible();
+  await page.getByRole("button", { name: "REPLAY", exact: true }).click();
+  await expect(inbox).toBeHidden();
+  await page.getByRole("button", { name: "REVIEW", exact: true }).click();
+  await expect(page.getByLabel("Replay playhead")).toBeHidden();
+  await page.getByRole("link", { name: "Back to Journey archive" }).click();
+  await expect(query).toHaveValue("greeting");
+  await expect.poll(() => inbox.evaluate((el) => el.scrollTop)).toBe(offset);
+});
+
+test("opens grouped unclassified records from a direct activity link", async ({ page }) => {
+  await page.goto("/");
+  const row = page.locator(".journey-card").filter({ hasText: "Read the greeting file." });
+  const path = await row.getAttribute("href");
+  expect(path).toBeTruthy();
+  await page.route("**/api/v1" + path + "*", async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    const last = detail.stage.activities.at(-1);
+    for (const id of ["unknown-a", "unknown-b"]) {
+      detail.stage.activities.push({ ...last, id, kind: "unclassified", text: id, evidenceAnchor: id });
+    }
+    await route.fulfill({ response, json: detail });
+  });
+  await page.goto(new URL(path! + "?activityId=unknown-b", page.url()).href);
+  const group = page.locator("details.unclassified-group").filter({ hasText: "unknown-b" });
+  await expect(group.locator(":scope > summary")).toHaveText("2 unclassified events");
+  await expect(group.locator(".activity.selected")).toHaveAttribute("data-activity-id", "unknown-b");
+  await expect(group.locator(".activity.selected")).toBeVisible();
+  await group.locator(":scope > summary").click();
+  await expect(group.locator(".activity.selected")).toBeHidden();
+});
+
 test("uses an Astryx form dialog for Review annotations", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
   await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.pi");
   const stage = page.locator("div.journey-stage");
   await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.locator(".terminal-inspector-actions").getByRole("button", { name: "annotate" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Review annotation" });
@@ -105,6 +154,7 @@ test("uses an Astryx form dialog for Review annotations", async ({ page }) => {
   await page.getByRole("button", { name: "Save annotation" }).click();
   await expect(dialog).toBeHidden();
 
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.locator(".terminal-inspector-actions").getByRole("button", { name: "annotate" }).click();
   await expect(page.getByLabel("Reviewer note")).toHaveValue("Follow up on this result");
   await page.keyboard.press("Escape");
@@ -114,15 +164,17 @@ test("uses an Astryx form dialog for Review annotations", async ({ page }) => {
 
 test("selects transcript activities by keyboard and keeps search available on mobile", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
   const stage = page.getByRole("region", { name: "Pi Journey Stage" });
   const prompt = stage.locator('.activity[data-kind="human-input"]').first();
   await prompt.focus();
   await page.keyboard.press("Enter");
   await expect(prompt).toHaveClass(/\bselected\b/u);
   await expect(prompt).toBeFocused();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await expect(page.locator(".terminal-selected-kind")).toHaveText("human input");
 
+  await page.getByRole("button", { name: "Transcript", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 700 });
   const search = page.getByRole("textbox", { name: "Find in session" });
   await expect(search).toBeVisible();
@@ -168,18 +220,22 @@ test("opens an exact archived activity and navigates text matches and bookmarks"
   await find.press("Shift+Enter");
   await expect(selected).toHaveAttribute("data-activity-id", activityId!);
 
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "annotate", exact: true }).click();
   const annotation = page.getByRole("dialog", { name: "Review annotation" });
   const previousNote = await annotation.getByLabel("Reviewer note").inputValue();
   await annotation.getByLabel("Reviewer note").fill("Revisit this search match");
   await annotation.getByRole("button", { name: "Save annotation" }).click();
+  await page.getByRole("button", { name: "Navigate", exact: true }).click();
   const bookmarks = page.getByRole("region", { name: "Bookmarks and notes" });
   const entry = bookmarks.getByRole("listitem").filter({ hasText: "Revisit this search match" });
   await expect(entry).toBeVisible();
   await next.click();
+  await page.getByRole("button", { name: "Navigate", exact: true }).click();
   await entry.getByRole("button").click();
   await expect(selected).toHaveAttribute("data-activity-id", activityId!);
 
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "annotate", exact: true }).click();
   await annotation.getByLabel("Reviewer note").fill(previousNote);
   if (!previousNote) await annotation.getByRole("checkbox", { name: "Bookmark this Activity" }).uncheck();
@@ -190,6 +246,7 @@ test("opens an exact archived activity and navigates text matches and bookmarks"
 test("uses Astryx across shell controls and forensic dialog shells", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-astryx-theme", "neutral");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
   const sourceFilter = page.getByRole("combobox", { name: "Source" });
   await sourceFilter.click();
   await page.getByRole("option", { name: "Pi", exact: true }).click();
@@ -204,7 +261,8 @@ test("uses Astryx across shell controls and forensic dialog shells", async ({ pa
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page.getByRole("combobox", { name: "From" })).toBeVisible();
 
-  await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "coverage / fidelity" }).click();
   const coverage = page.getByRole("dialog", { name: "Coverage & fidelity" });
@@ -213,6 +271,7 @@ test("uses Astryx across shell controls and forensic dialog shells", async ({ pa
   await expect(coverage).toBeHidden();
 
   await page.getByRole("button", { name: "Activity", exact: true }).click();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "Evidence" }).click();
   const evidence = page.getByRole("dialog", { name: "Source Evidence inspector" });
   await expect(evidence).toHaveClass(/agentjourney-astryx-dialog/u);
@@ -222,6 +281,7 @@ test("uses Astryx across shell controls and forensic dialog shells", async ({ pa
   await page.keyboard.press("Escape");
   await expect(evidence).toBeHidden();
 
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "review overlay" }).click();
   const overlay = page.getByRole("dialog", { name: "Organize this Journey" });
@@ -262,7 +322,7 @@ test("keeps Astryx Platform Shell controls inside a narrow viewport", async ({ p
 
 test("Pi renderer follows its native TUI visual hierarchy", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
   await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.pi");
   const stage = page.locator("div.journey-stage");
   await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
@@ -310,7 +370,7 @@ test("Pi renderer follows its native TUI visual hierarchy", async ({ page }) => 
 
 test("Claude Code renderer follows the native TUI visual hierarchy", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Inspect greeting module", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Inspect greeting module" }).click();
   const stage = page.locator("div.journey-stage");
   const body = stage.locator(".stage-viewport");
   const human = stage.locator('.activity[data-kind="human-input"]').first();
@@ -351,7 +411,7 @@ test("Claude Code renderer follows the native TUI visual hierarchy", async ({ pa
 
 test("Codex renderer follows the installed native TUI hierarchy", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Run the greeting tests.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Run the greeting tests." }).click();
   const stage = page.locator("div.journey-stage");
   await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
   await expect(stage.locator(".stage-title")).toHaveText("OpenAI Codex");
@@ -394,7 +454,7 @@ test("Codex renderer follows the installed native TUI hierarchy", async ({ page 
 
 test("renders prose around inline Markdown tokens without dropping content", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Inspect greeting module", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Inspect greeting module" }).click();
   await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.claude-code");
   const stage = page.locator("div.journey-stage");
   const formattedOutput = stage
@@ -412,7 +472,7 @@ test("renders prose around inline Markdown tokens without dropping content", asy
 
 test("GitHub Copilot CLI renderer follows its native colorful TUI hierarchy", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Check the greeting implementation.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Check the greeting implementation." }).click();
   const stage = page.locator("div.journey-stage");
   await expect(stage.locator(".stage-viewport")).toHaveCSS("background-color", "rgb(41, 44, 51)");
   await expect(stage.locator(".stage-native-tabs")).toBeVisible();
@@ -468,7 +528,7 @@ test("GitHub Copilot CLI renderer follows its native colorful TUI hierarchy", as
 
 test("Copilot styling does not expose selectable empty reasoning rows", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Inspect greeting module", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Inspect greeting module" }).click();
   await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.github-copilot-cli");
   const stage = page.locator("div.journey-stage");
   await expect(stage.locator('.activity[data-kind="reasoning"]:not(:has(.collapsed-activity))')).toHaveCount(0);
@@ -478,7 +538,7 @@ test("Copilot styling does not expose selectable empty reasoning rows", async ({
 
 test("starts progressive Replay on the first switch from Review", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
   const stage = page.locator("div.journey-stage");
   const finalAnswer = stage.getByText("The focused greeting test failed.", { exact: true });
   await expect(finalAnswer).toBeVisible();
@@ -495,9 +555,10 @@ test("starts progressive Replay on the first switch from Review", async ({ page 
 
 test("simulates prompt typing in the Copilot composer before submission", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
   await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.github-copilot-cli");
   const stage = page.locator("div.journey-stage");
+  await page.getByRole("button", { name: "REPLAY", exact: true }).click();
   const promptPlayback = page.getByLabel("Prompt playback");
   await promptPlayback.selectOption("instant");
   await promptPlayback.selectOption("simulated");
@@ -524,7 +585,7 @@ test("simulates prompt typing in the Copilot composer before submission", async 
 
 test("replays Claude Code sessions with untimed control records placed by source order", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Inspect greeting module", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Inspect greeting module" }).click();
   await page.getByRole("button", { name: "REPLAY", exact: true }).click();
   const play = page.locator(".terminal-play");
   await expect(play).toHaveText("Ⅱ");
@@ -539,7 +600,8 @@ test("replays Claude Code sessions with untimed control records placed by source
 
 test("offers clearly labeled simulated TUI streaming when recorded chunks are unavailable", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Read the greeting file.").click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
+  await page.getByRole("button", { name: "REPLAY", exact: true }).click();
   const streaming = page.getByLabel("Content streaming");
   await expect(streaming.locator("option[value=recorded]")).toBeDisabled();
   await streaming.selectOption("simulated");
@@ -557,7 +619,8 @@ test("offers clearly labeled simulated TUI streaming when recorded chunks are un
 
 test("streams long responses without rebuilding the complete Stage", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Inspect greeting module", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Inspect greeting module" }).click();
+  await page.getByRole("button", { name: "REPLAY", exact: true }).click();
   await page.getByLabel("Prompt playback").selectOption("instant");
   await page.getByLabel("Content streaming").selectOption("simulated");
   await page.getByLabel("Streaming speed").selectOption("0.5");
@@ -575,7 +638,8 @@ test("streams long responses without rebuilding the complete Stage", async ({ pa
 test("exports a configurable source-native Replay as MP4", async ({ page }) => {
   test.skip(!systemFfmpegAvailable, "A separately installed FFmpeg is required for MP4 export");
   await page.goto("/");
-  await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "export mp4" }).click();
   const dialog = page.getByRole("dialog", { name: "Export Replay as MP4" });
@@ -616,8 +680,9 @@ test("previews and downloads the same interactive source-native HTML export", as
     if (response.url().includes("/export/html")) exportRequests += 1;
   });
   await page.goto("/");
-  await page.getByText("Read the greeting file.", { exact: true }).click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
   await page.getByRole("combobox", { name: "Renderer", exact: true }).selectOption("builtin.pi");
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "export html" }).click();
 
@@ -669,10 +734,11 @@ test("previews and downloads the same interactive source-native HTML export", as
 
 test("terminal transcript fills the available center pane", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Read the greeting file.").click();
+  await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
   await page.getByTestId("terminal-replay-debugger").waitFor();
   const pane = await page.getByLabel("Terminal session replay").boundingBox();
   const stage = await page.locator(".terminal-stage-frame").boundingBox();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   const inspector = await page.locator(".terminal-activity-inspector").boundingBox();
   expect(pane).not.toBeNull();
   expect(stage).not.toBeNull();

@@ -207,12 +207,16 @@ const ActivityDetails = memo(function ActivityDetails(props: {
 });
 
 export function JourneyPage(): React.ReactNode {
-  const { journeyId } = useParams({ from: "/journeys/$journeyId" });
+  const { journeyId } = useParams({ from: "/_inbox/journeys/$journeyId" });
+  return <JourneyReader key={journeyId} journeyId={journeyId} />;
+}
+
+function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
   const navigate = useNavigate();
   const client = useQueryClient();
   const confirmation = useConfirmation();
   const showToast = useToast();
-  const { revisionId, interpretationId, activityId: linkedActivityId } = useSearch({ from: "/journeys/$journeyId" });
+  const { revisionId, interpretationId, activityId: linkedActivityId } = useSearch({ from: "/_inbox/journeys/$journeyId" });
   const [reveal, setReveal] = useState(false);
   const journey = useQuery({
     queryKey: ["journey", journeyId, revisionId, interpretationId, reveal],
@@ -485,7 +489,6 @@ export function JourneyPage(): React.ReactNode {
   };
   const maxPlayhead = Math.max(0, replay.frames.length - 1);
   const currentFrame = replay.frames[replay.index];
-  const transportFrame = view === "replay" ? currentFrame : replay.frames.at(-1);
   const selectedActivity = (selectedActivityId ? activityById.get(selectedActivityId) : undefined)
     ?? (view === "replay" && currentFrame ? activityById.get(currentFrame.activityId) : detail.stage.activities.at(-1));
   const selectedThreadId = selectedActivity?.threadId ?? "main";
@@ -513,6 +516,7 @@ export function JourneyPage(): React.ReactNode {
     <main
       className="terminal-journey-page"
       data-source-agent={detail.summary.sourceAgent}
+      data-view={view}
       data-workbench-pane={workbenchPane}
       data-testid="terminal-replay-debugger"
     >
@@ -583,15 +587,31 @@ export function JourneyPage(): React.ReactNode {
         </button>
       </header>
 
-      <nav className="terminal-panel-switch" aria-label="Workspace panels">
-        {([
-          ["transcript", "Transcript"], ["navigation", "Navigate"], ["inspector", "Inspector"]
-        ] as const).map(([pane, label]) => (
-          <button type="button" key={pane} aria-pressed={workbenchPane === pane}
-            aria-controls={`workbench-${pane}`} onClick={() => setWorkbenchPane(pane)}
-          >{label}</button>
-        ))}
-      </nav>
+      <div className="reader-controls">
+        <div className="terminal-mode-switch">
+          <button
+            aria-pressed={view === "review"} className={view === "review" ? "active" : ""}
+            onClick={() => {
+              setView("review");
+              replay.setPlaying(false);
+            }}
+          >
+            REVIEW
+          </button>
+          <button aria-pressed={view === "replay"} className={view === "replay" ? "active" : ""} onClick={enterReplay}>
+            REPLAY
+          </button>
+        </div>
+        <nav className="terminal-panel-switch" aria-label="Workspace panels">
+          {([
+            ["transcript", "Transcript"], ["navigation", "Navigate"], ["inspector", "Inspector"]
+          ] as const).map(([pane, label]) => (
+            <button type="button" key={pane} aria-pressed={workbenchPane === pane}
+              aria-controls={`workbench-${pane}`} onClick={() => setWorkbenchPane(pane)}
+            >{label}</button>
+          ))}
+        </nav>
+      </div>
 
       <div className="terminal-workbench">
         <aside className="terminal-navigation-rail" id="workbench-navigation" aria-label="Journey navigation">
@@ -805,26 +825,12 @@ export function JourneyPage(): React.ReactNode {
         </aside>
       </div>
 
-      <footer className="terminal-replay-dock">
+      {view === "replay" && <footer className="terminal-replay-dock">
         <div className="terminal-transport">
-          <div className="terminal-mode-switch">
-            <button
-              className={view === "review" ? "active" : ""}
-              onClick={() => {
-                setView("review");
-                replay.setPlaying(false);
-              }}
-            >
-              REVIEW
-            </button>
-            <button className={view === "replay" ? "active" : ""} onClick={enterReplay}>
-              REPLAY
-            </button>
-          </div>
           <button
             className="terminal-play"
             aria-label={replay.playing ? "Pause replay" : "Play replay"}
-            disabled={view !== "replay" || !replay.canAutoPlay}
+            disabled={!replay.canAutoPlay}
             title={replay.canAutoPlay
               ? streamMode === "simulated"
                 ? "Replay with clearly labeled simulated TUI streaming"
@@ -838,7 +844,6 @@ export function JourneyPage(): React.ReactNode {
           </button>
           <button
             aria-label="Previous replay frame"
-            disabled={view !== "replay"}
             onClick={() => replay.setIndex(Math.max(0, replay.index - 1))}
           >
             ‹
@@ -848,37 +853,30 @@ export function JourneyPage(): React.ReactNode {
             type="range"
             min={0}
             max={maxPlayhead}
-            value={view === "replay" ? replay.index : maxPlayhead}
+            value={replay.index}
             onChange={(event) => {
-              setView("replay");
               replay.setPlaying(false);
               replay.setIndex(Number(event.target.value));
             }}
           />
           <button
             aria-label="Next replay frame"
-            disabled={view !== "replay"}
             onClick={() => replay.setIndex(Math.min(maxPlayhead, replay.index + 1))}
           >
             ›
           </button>
-          <code title="Observed Replay position">{replayClock(transportFrame?.observedOffsetMs)}</code>
-          {view === "replay" && (
-            <ReplayRemainingTime
-              plannedRemainingMs={replay.plannedRemainingMs}
-              playing={replay.playing}
-              canAutoPlay={replay.canAutoPlay}
-            />
-          )}
-          <span>{view === "replay" ? replay.index + 1 : replay.frames.length}/{replay.frames.length}</span>
+          <code title="Observed Replay position">{replayClock(currentFrame?.observedOffsetMs)}</code>
+          <ReplayRemainingTime
+            plannedRemainingMs={replay.plannedRemainingMs}
+            playing={replay.playing}
+            canAutoPlay={replay.canAutoPlay}
+          />
+          <span>{replay.index + 1}/{replay.frames.length}</span>
           <div className="terminal-playback-options">
             <select
               aria-label="Content streaming"
               value={streamMode}
-              onChange={(event) => {
-                setView("replay");
-                setStreamMode(event.target.value as ReplayStreamMode);
-              }}
+              onChange={(event) => setStreamMode(event.target.value as ReplayStreamMode)}
             >
               <option value="events">event steps</option>
               <option value="recorded" disabled={!detail.stage.fidelity.deliveryTraces}>
@@ -889,10 +887,7 @@ export function JourneyPage(): React.ReactNode {
             <select
               aria-label="Prompt playback"
               value={simulatePromptTyping ? "simulated" : "instant"}
-              onChange={(event) => {
-                setView("replay");
-                setSimulatePromptTyping(event.target.value === "simulated");
-              }}
+              onChange={(event) => setSimulatePromptTyping(event.target.value === "simulated")}
             >
               <option value="instant">prompt · instant</option>
               <option value="simulated">prompt · simulated typing/paste</option>
@@ -935,38 +930,37 @@ export function JourneyPage(): React.ReactNode {
             </select>
           </div>
           <small>
-            {transportFrame?.simulatedInputPaste
+            {currentFrame?.simulatedInputPaste
               ? "SIMULATED prompt paste"
-              : transportFrame?.timing === "simulated"
+              : currentFrame?.timing === "simulated"
                 ? "SIMULATED cadence"
-              : transportFrame?.timing === "evidenced"
+              : currentFrame?.timing === "evidenced"
                 ? "evidenced timestamp"
-                : transportFrame?.timing === "source-order"
+                : currentFrame?.timing === "source-order"
                   ? "untimed · source-order placement"
                   : "manual step"}
-            {transportFrame?.deliveryChunkIndex !== undefined
-              ? ` · recorded chunk ${transportFrame.deliveryChunkIndex + 1}`
-              : transportFrame?.simulatedTextLength !== undefined
-                ? ` · ${transportFrame.simulatedTextLength} characters`
+            {currentFrame?.deliveryChunkIndex !== undefined
+              ? ` · recorded chunk ${currentFrame.deliveryChunkIndex + 1}`
+              : currentFrame?.simulatedTextLength !== undefined
+                ? ` · ${currentFrame.simulatedTextLength} characters`
                 : ""}
             {streamMode !== "events" ? ` · stream ${replay.streamingSpeed}×` : ""}
             {simulatePromptTyping
               ? ` · SIMULATED prompt typing ${replay.typingSpeed}×${replay.hasSimulatedInputPaste ? " · large inputs pasted" : ""}`
               : ""}
-            {transportFrame?.idleGapCompressed ? " · idle compressed" : ""}
+            {currentFrame?.idleGapCompressed ? " · idle compressed" : ""}
           </small>
         </div>
         <ReplayTimeline
           frames={replay.frames}
           activities={detail.stage.activities}
-          currentIndex={view === "replay" ? replay.index : maxPlayhead}
+          currentIndex={replay.index}
           onSeek={(index) => {
-            setView("replay");
             replay.setPlaying(false);
             replay.setIndex(index);
           }}
         />
-      </footer>
+      </footer>}
 
       {confirmation.element}
       {evidenceSelection && (

@@ -679,8 +679,11 @@ export function createStageRenderer({
         toolResultsByInvocation.set(invocationId, result);
     }
     let lastThread;
+    let group: HTMLDetailsElement | undefined;
+    let groupSize = 0;
     for (const activity of activities) {
       const turn = turns.get(activity.id);
+      if (turn || activity.threadId !== lastThread || activity.kind !== "unclassified") group = undefined;
       if (turn)
         stage.append(
           node(
@@ -713,7 +716,18 @@ export function createStageRenderer({
         invocation?.timestamp,
         activity.timestamp,
       );
-      stage.append(
+      if (activity.kind === "unclassified" && documentValue.presentation.view === "review") {
+        if (!group) {
+          group = node("details", "unclassified-group");
+          group.append(node("summary"));
+          stage.append(group);
+          groupSize = 0;
+        }
+        groupSize++;
+        group.firstElementChild!.textContent = groupSize + " unclassified " + (groupSize === 1 ? "event" : "events");
+        if (renderedQuery && activity.text?.toLowerCase().includes(renderedQuery.toLowerCase())) group.open = true;
+      }
+      (group ?? stage).append(
         renderActivity(
           activity,
           annotations.get(activity.evidenceAnchor),
@@ -875,6 +889,8 @@ export function createStageRenderer({
   function revealActivity(id: string | undefined): boolean {
     if (id === undefined) return false;
     const next = root.querySelector<HTMLElement>(`[data-activity-id="${CSS.escape(id)}"]`);
+    const group = next?.closest<HTMLDetailsElement>("details.unclassified-group");
+    if (group) group.open = true;
     if (!next?.getClientRects().length) return false;
     next.scrollIntoView({ block: "nearest", inline: "nearest" });
     return true;

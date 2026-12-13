@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@astryxdesign/core/Button";
@@ -19,6 +19,7 @@ type ISODateValue = `${number}${number}${number}${number}-${number}${number}-${n
 function JourneyCard(props: {
   journey: JourneySummaryDocument;
   match?: SearchHitDocument;
+  selected: boolean;
 }): React.ReactNode {
   const { journey, match } = props;
   return (
@@ -30,6 +31,7 @@ function JourneyCard(props: {
         interpretationId: match.interpretationId,
         activityId: match.activityId
       } : {}}
+      aria-current={props.selected ? "page" : undefined}
       className={`journey-card${match ? " search-journey-card" : ""}`}
     >
       <div className="journey-identity">
@@ -70,7 +72,38 @@ function JourneyCard(props: {
   );
 }
 
-export function LibraryPage(): React.ReactNode {
+function SessionPreview({ journey, match }: { journey: JourneySummaryDocument; match?: SearchHitDocument }) {
+  const { revisionId, interpretationId, activityId } = match ?? {};
+  const detail = useQuery({
+    queryKey: ["journey", journey.id, revisionId, interpretationId, false],
+    queryFn: () => api.getJourney(journey.id, { revisionId, interpretationId })
+  });
+  const activities = detail.data?.stage.activities ?? [];
+  const excerpt = activityId ? activities.filter((item) => item.id === activityId)
+    : activities.filter((item) => item.kind === "human-input" || item.kind === "agent-output").slice(0, 4);
+  return <section className="inbox-preview" aria-label="Session preview">
+    <header><div className="workspace">{[sourceLabel(journey.sourceAgent), journey.projectName ?? journey.workspace].filter(Boolean).join(" · ")}</div>
+      <h2>{journey.title ?? "Untitled journey"}</h2>
+      <Link className="secondary-button" to="/journeys/$journeyId" params={{ journeyId: journey.id }}
+        search={match ? { revisionId: match.revisionId, interpretationId: match.interpretationId, activityId: match.activityId } : {}}>
+        {match ? "Open matching activity" : "Open transcript"} →
+      </Link>
+    </header>
+    {detail.isLoading ? <p>Loading transcript…</p> : detail.error ? <p role="status">{detail.error.message}</p>
+      : excerpt.length ? excerpt.map((item) => <section key={item.id}>
+        <strong>{item.kind === "human-input" ? "User" : item.kind === "agent-output" ? sourceLabel(journey.sourceAgent) : item.kind}</strong>
+        <p>{item.text ? item.text.slice(0, 1200) : item.evidenceAnchor}</p></section>) : <p>No conversation text in this session.</p>}
+  </section>;
+}
+
+export function LibraryPage({ journeyId }: { journeyId: string | undefined }): React.ReactNode {
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 841px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 841px)");
+    const resize = () => setWide(media.matches);
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
   const [query, setQuery] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [sourceAgent, setSourceAgent] = useState("");
@@ -123,7 +156,8 @@ export function LibraryPage(): React.ReactNode {
   };
 
   return (
-    <main className="page library-page">
+    <>
+    <section aria-label="Session inbox" className="page library-page">
       <header className="archive-heading">
         <h1>Journeys</h1>
         <Link to="/sources" className="primary-button archive-add"><span aria-hidden="true">+</span> Add sessions</Link>
@@ -178,12 +212,9 @@ export function LibraryPage(): React.ReactNode {
             : error ? <EmptyState title={searching ? "Search unavailable" : "Archive unavailable"} detail={error.message} />
             : entries.length > 0 ? (
               <div className="archive-table">
-                <div className="journey-list-head" aria-hidden="true">
-                  <span>Journey</span><span>Source</span><span>Session date</span><span>Activity</span><span />
-                </div>
                 <ul className="journey-grid" aria-label="Journeys">
                   {entries.map(({ journey, match }) => (
-                    <li key={journey.id}><JourneyCard journey={journey} {...(match ? { match } : {})} /></li>
+                    <li key={journey.id}><JourneyCard selected={journey.id === (journeyId ?? (wide ? entries[0]?.journey.id : undefined))} journey={journey} {...(match ? { match } : {})} /></li>
                   ))}
                 </ul>
               </div>
@@ -194,7 +225,9 @@ export function LibraryPage(): React.ReactNode {
             )}
         </section>
       </div>
-    </main>
+    </section>
+    {wide && !journeyId && entries[0] && <SessionPreview {...entries[0]} />}
+    </>
   );
 }
 
