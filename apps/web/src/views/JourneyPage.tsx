@@ -234,7 +234,10 @@ function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
   const [simulatePromptTyping, setSimulatePromptTyping] = useState(true);
   const [stageSearch, setStageSearch] = useState("");
   const [activityJump, setActivityJump] = useState(0);
-  const [workbenchPane, setWorkbenchPane] = useState<"transcript" | "navigation" | "inspector">("transcript");
+  const [panes, setPanes] = useState({ transcript: true, navigation: false, inspector: false });
+  const openTranscript = useCallback(() => {
+    setPanes((current) => current.transcript ? current : { ...current, transcript: true });
+  }, []);
   const [inspectorPane, setInspectorPane] = useState<"activity" | "tools">("activity");
   const [selectedActivityId, setSelectedActivityId] = useState(linkedActivityId);
   const [evidenceSelection, setEvidenceSelection] = useState<{
@@ -424,11 +427,11 @@ function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
   const seekActivity = useCallback((activityId: string, replayMode = view === "replay"): void => {
     setSelectedActivityId(activityId);
     setInspectorPane("activity");
-    setWorkbenchPane("transcript");
+    openTranscript();
     if (!replayMode) return;
     const index = replay.frames.findIndex((frame) => frame.activityId === activityId);
     if (index >= 0) replay.setIndex(index);
-  }, [replay.frames, replay.setIndex, view]);
+  }, [openTranscript, replay.frames, replay.setIndex, view]);
 
   const openReviewActivity = (activityId: string): void => {
     replay.setPlaying(false);
@@ -496,7 +499,7 @@ function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
   const selectedRevision = detail.revisions.find(({ id }) => id === detail.revisionId);
 
   const enterReplay = (): void => {
-    setWorkbenchPane("transcript");
+    openTranscript();
     setView("replay");
     replay.restart();
     const first = replay.frames[0];
@@ -517,7 +520,6 @@ function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
       className="terminal-journey-page"
       data-source-agent={detail.summary.sourceAgent}
       data-view={view}
-      data-workbench-pane={workbenchPane}
       data-testid="terminal-replay-debugger"
     >
       <header className="terminal-session-commandbar">
@@ -535,7 +537,7 @@ function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
             value={stageSearch}
             onChange={(event) => {
               setStageSearch(event.target.value);
-              setWorkbenchPane("transcript");
+              openTranscript();
             }}
             onKeyDown={(event) => {
               if (event.key !== "Enter") return;
@@ -606,15 +608,16 @@ function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
           {([
             ["transcript", "Transcript"], ["navigation", "Navigate"], ["inspector", "Inspector"]
           ] as const).map(([pane, label]) => (
-            <button type="button" key={pane} aria-pressed={workbenchPane === pane}
-              aria-controls={`workbench-${pane}`} onClick={() => setWorkbenchPane(pane)}
+            <button type="button" key={pane} aria-pressed={panes[pane]}
+              disabled={panes[pane] && Object.values(panes).filter(Boolean).length === 1}
+              aria-controls={`workbench-${pane}`} onClick={() => setPanes((current) => ({ ...current, [pane]: !current[pane] }))}
             >{label}</button>
           ))}
         </nav>
       </div>
 
       <div className="terminal-workbench">
-        <aside className="terminal-navigation-rail" id="workbench-navigation" aria-label="Journey navigation">
+        <aside className="terminal-navigation-rail" hidden={!panes.navigation} id="workbench-navigation" aria-label="Journey navigation">
           <section className="terminal-rail-summary">
             <span>SESSION</span>
             <strong>{sourceLabel(detail.summary.sourceAgent)}</strong>
@@ -689,7 +692,7 @@ function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
           </section>
         </aside>
 
-        <section className="terminal-session-pane" id="workbench-transcript" aria-label="Terminal session replay">
+        <section className="terminal-session-pane" hidden={!panes.transcript} id="workbench-transcript" aria-label="Terminal session replay">
           <header className="terminal-pane-header">
             <span className={replay.playing ? "terminal-live-dot running" : "terminal-live-dot"} />
             <strong>{view === "replay" ? "REPLAY" : "REVIEW"}</strong>
@@ -745,7 +748,7 @@ function JourneyReader({ journeyId }: { journeyId: string }): React.ReactNode {
           </div>
         </section>
 
-        <aside className="terminal-activity-inspector" id="workbench-inspector" aria-label="Activity inspector">
+        <aside className="terminal-activity-inspector" hidden={!panes.inspector} id="workbench-inspector" aria-label="Activity inspector">
           <div className="terminal-inspector-switch" role="group" aria-label="Inspector view">
             <button type="button" aria-controls="inspector-activity" aria-pressed={inspectorPane === "activity"}
               onClick={() => setInspectorPane("activity")}>Activity</button>

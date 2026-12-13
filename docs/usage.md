@@ -44,7 +44,7 @@ Search indexes Canonical Activity, not arbitrary Source Bundle bytes. Exact Evid
 
 ## Journey review
 
-A Journey opens in **Review**. Choose **Navigate** for threads, turns, bookmarks, revisions, and interpretations. Choose **Inspector** for the selected activity, its evidence, and journey tools. Expand a group of unclassified events to inspect individual records. **Replay** opens the full-screen timeline and playback controls. Select **Review** to return to reading.
+A Journey opens in **Review** with **Transcript** selected. Toggle **Transcript**, **Navigate**, and **Inspector** independently to keep any combination open. At least one panel stays visible. Open panels appear side by side on desktop and stack on small screens. Choose **Navigate** for threads, turns, bookmarks, revisions, and interpretations. Choose **Inspector** for the selected activity, its evidence, and journey tools. Expand a group of unclassified events to inspect individual records. **Replay** opens the full-screen timeline and playback controls. Select **Review** to return to reading.
 
 The workspace identifies Source Agent, agent version, Model Provider, Model, Git branch, Native Session Identity, Journey Revision, and Interpretation. Unknown metadata remains unknown rather than being inferred.
 

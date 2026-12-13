@@ -165,7 +165,6 @@ test("uses an Astryx form dialog for Review annotations", async ({ page }) => {
   await page.getByRole("button", { name: "Save annotation" }).click();
   await expect(dialog).toBeHidden();
 
-  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.locator(".terminal-inspector-actions").getByRole("button", { name: "annotate" }).click();
   await expect(page.getByLabel("Reviewer note")).toHaveValue("Follow up on this result");
   await page.keyboard.press("Escape");
@@ -185,7 +184,6 @@ test("selects transcript activities by keyboard and keeps search available on mo
   await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await expect(page.locator(".terminal-selected-kind")).toHaveText("human input");
 
-  await page.getByRole("button", { name: "Transcript", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 700 });
   const search = page.getByRole("textbox", { name: "Find in session" });
   await expect(search).toBeVisible();
@@ -194,13 +192,16 @@ test("selects transcript activities by keyboard and keeps search available on mo
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
   const panels = page.getByRole("navigation", { name: "Workspace panels" });
-  await panels.getByRole("button", { name: "Inspector" }).click();
   await expect(page.getByRole("complementary", { name: "Activity inspector" })).toBeVisible();
   await expect(page.getByRole("button", { name: "evidence", exact: true })).toBeVisible();
-  await expect(stage).toBeHidden();
+  await expect(stage).toBeVisible();
   await panels.getByRole("button", { name: "Navigate" }).click();
   const navigation = page.getByRole("complementary", { name: "Journey navigation" });
   await expect(navigation.getByRole("heading", { name: /Bookmarks & notes/iu })).toBeVisible();
+  await expect(stage).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Activity inspector" })).toBeVisible();
+  await panels.getByRole("button", { name: "Transcript" }).click();
+  await expect(stage).toBeHidden();
   await navigation.getByRole("button", { name: /turn 1/u }).click();
   await expect(panels.getByRole("button", { name: "Transcript" })).toHaveAttribute("aria-pressed", "true");
   await expect(stage).toBeVisible();
@@ -242,11 +243,9 @@ test("opens an exact archived activity and navigates text matches and bookmarks"
   const entry = bookmarks.getByRole("listitem").filter({ hasText: "Revisit this search match" });
   await expect(entry).toBeVisible();
   await next.click();
-  await page.getByRole("button", { name: "Navigate", exact: true }).click();
   await entry.getByRole("button").click();
   await expect(selected).toHaveAttribute("data-activity-id", activityId!);
 
-  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "annotate", exact: true }).click();
   await annotation.getByLabel("Reviewer note").fill(previousNote);
   if (!previousNote) await annotation.getByRole("checkbox", { name: "Bookmark this Activity" }).uncheck();
@@ -282,7 +281,6 @@ test("uses Astryx across shell controls and forensic dialog shells", async ({ pa
   await expect(coverage).toBeHidden();
 
   await page.getByRole("button", { name: "Activity", exact: true }).click();
-  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "Evidence" }).click();
   const evidence = page.getByRole("dialog", { name: "Source Evidence inspector" });
   await expect(evidence).toHaveClass(/agentjourney-astryx-dialog/u);
@@ -292,7 +290,6 @@ test("uses Astryx across shell controls and forensic dialog shells", async ({ pa
   await page.keyboard.press("Escape");
   await expect(evidence).toBeHidden();
 
-  await page.getByRole("button", { name: "Inspector", exact: true }).click();
   await page.getByRole("button", { name: "Journey tools", exact: true }).click();
   await page.getByRole("button", { name: "review overlay" }).click();
   const overlay = page.getByRole("dialog", { name: "Organize this Journey" });
@@ -747,10 +744,14 @@ test("terminal transcript fills the available center pane", async ({ page }) => 
   await page.goto("/");
   await page.locator(".journey-card").filter({ hasText: "Read the greeting file." }).click();
   await page.getByTestId("terminal-replay-debugger").waitFor();
+  await page.getByRole("button", { name: "Navigate", exact: true }).click();
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
+  const navigation = await page.getByLabel("Journey navigation").boundingBox();
   const pane = await page.getByLabel("Terminal session replay").boundingBox();
   const stage = await page.locator(".terminal-stage-frame").boundingBox();
-  await page.getByRole("button", { name: "Inspector", exact: true }).click();
-  const inspector = await page.locator(".terminal-activity-inspector").boundingBox();
+  const inspector = await page.getByLabel("Activity inspector", { exact: true }).boundingBox();
+  expect(navigation!.x + navigation!.width).toBeLessThanOrEqual(pane!.x);
+  expect(pane!.x + pane!.width).toBeLessThanOrEqual(inspector!.x);
   expect(pane).not.toBeNull();
   expect(stage).not.toBeNull();
   expect(stage!.height).toBeGreaterThan(pane!.height * 0.75);
