@@ -434,17 +434,27 @@ code, pre { font-family: var(--font-mono); }
 .inbox-layout .archive-filters[data-expanded="false"] { display: none; }
 .inbox-layout .archive-filter-fields { grid-template-columns: repeat(auto-fit, minmax(min(145px,100%),1fr)); }
 .inbox-layout .journey-card[aria-current="page"] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
-.inbox-toggle { display: none; margin-inline-start: auto; }
+.inbox-rail { display: none; }
+.inbox-toggle {
+  width: 100%; height: 34px; padding: 0; border: 0; border-radius: 5px;
+  background: transparent; color: var(--muted); font-size: 22px; cursor: pointer;
+}
+.inbox-toggle:hover, .inbox-toggle:focus-visible { color: var(--accent); background: var(--accent-soft); }
 @media (min-width: 841px) {
-  .app-shell:has(.inbox-preview, .inbox-layout[data-reading="true"]) .inbox-toggle { display: inline-flex; }
-  .app-shell[data-sidebar-hidden="true"] .inbox-layout:is(:has(.inbox-preview), [data-reading="true"]) {
-    grid-template-columns: minmax(0, 1fr);
+  .inbox-layout:is(:has(.inbox-preview), [data-reading="true"]) {
+    grid-template-columns: clamp(230px, 24vw, 345px) 28px minmax(0, 1fr);
   }
-  .app-shell[data-sidebar-hidden="true"] .inbox-layout:is(:has(.inbox-preview), [data-reading="true"]) > .library-page {
-    display: none;
+  .inbox-layout:is(:has(.inbox-preview), [data-reading="true"]) > .inbox-rail {
+    display: block; grid-column: 2; grid-row: 1; padding-top: 16px;
+    background: var(--paper); border-inline-end: 1px solid var(--border);
   }
-  .inbox-layout:has(.inbox-preview), .inbox-layout[data-reading="true"] { grid-template-columns: clamp(250px, 25vw, 365px) minmax(0, 1fr); }
-  .inbox-layout .library-page { width: 100%; padding: 16px 12px; border-right: 1px solid var(--border); }
+  .inbox-layout[data-sidebar-hidden="true"]:is(:has(.inbox-preview), [data-reading="true"]) {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  .inbox-layout[data-sidebar-hidden="true"]:is(:has(.inbox-preview), [data-reading="true"]) > .inbox-rail { grid-column: 1; }
+  .inbox-layout[data-sidebar-hidden="true"]:is(:has(.inbox-preview), [data-reading="true"]) > .library-page,
+  .inbox-layout:has(.terminal-journey-page[data-view="replay"]) > .inbox-rail { display: none; }
+  .inbox-layout .library-page { width: 100%; padding: 16px 8px 16px 12px; }
   .inbox-layout .archive-heading h1 { font-size: 21px; }
   .inbox-layout .journey-list-head,
   .inbox-layout .journey-card-arrow,

@@ -97,7 +97,10 @@ test("keeps inbox search and scroll position through reading and replay", async 
   await expect(page.getByLabel("Terminal session replay")).toBeVisible();
   const transcript = page.getByLabel("Terminal session replay");
   const width = await transcript.evaluate((element) => element.clientWidth);
-  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  const hide = page.getByRole("button", { name: "Hide sidebar" });
+  const sidebarEdge = await inbox.evaluate((element) => element.getBoundingClientRect().right);
+  expect(await hide.evaluate((element) => element.getBoundingClientRect().left)).toBeCloseTo(sidebarEdge, 0);
+  await hide.click();
   await expect(inbox).toBeHidden();
   await expect.poll(() => transcript.evaluate((element) => element.clientWidth)).toBeGreaterThan(width);
   await page.getByRole("button", { name: "Show sidebar" }).click();

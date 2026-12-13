@@ -25,9 +25,8 @@ interface RouterContext {
 
 function Shell(): React.ReactNode {
   useArchiveEvents();
-  const [sidebarHidden, setSidebarHidden] = useState(false);
   return (
-    <div className="app-shell" data-sidebar-hidden={sidebarHidden}>
+    <div className="app-shell">
       <header className="app-header">
         <Link to="/" className="brand">
           <span className="brand-orbit" aria-hidden="true"><i /><i /><i /></span>
@@ -38,11 +37,6 @@ function Shell(): React.ReactNode {
           <Link to="/sources" activeProps={{ className: "active" }}>Sources</Link>
           <Link to="/settings" activeProps={{ className: "active" }}>Settings</Link>
         </nav>
-        <button type="button" className="secondary-button inbox-toggle"
-          aria-controls="session-inbox" aria-expanded={!sidebarHidden}
-          onClick={() => setSidebarHidden((hidden) => !hidden)}>
-          {sidebarHidden ? "Show sidebar" : "Hide sidebar"}
-        </button>
       </header>
       <Outlet />
     </div>
@@ -52,7 +46,16 @@ function Shell(): React.ReactNode {
 const rootRoute = createRootRouteWithContext<RouterContext>()({ component: Shell });
 function InboxLayout(): React.ReactNode {
   const selected = useMatch({ from: "/_inbox/journeys/$journeyId", shouldThrow: false });
-  return <div className="inbox-layout" data-reading={Boolean(selected)}>
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const label = sidebarHidden ? "Show sidebar" : "Hide sidebar";
+  return <div className="inbox-layout" data-reading={Boolean(selected)} data-sidebar-hidden={sidebarHidden}>
+    <div className="inbox-rail">
+      <button type="button" className="inbox-toggle" aria-controls="session-inbox"
+        aria-expanded={!sidebarHidden} aria-label={label} title={label}
+        onClick={() => setSidebarHidden((hidden) => !hidden)}>
+        <span aria-hidden="true">{sidebarHidden ? "›" : "‹"}</span>
+      </button>
+    </div>
     {lazyRoute(<LibraryPage journeyId={selected?.params.journeyId} />)}
     <Outlet />
   </div>;
