@@ -123,6 +123,7 @@ test("opens grouped unclassified records from a direct activity link", async ({ 
   await page.route("**/api/v1" + path + "*", async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
+    detail.overlay.rendererId = "builtin.pi";
     const last = detail.stage.activities.at(-1);
     for (const id of ["unknown-a", "unknown-b"]) {
       detail.stage.activities.push({ ...last, id, kind: "unclassified", text: id, evidenceAnchor: id });

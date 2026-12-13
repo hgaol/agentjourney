@@ -2,7 +2,7 @@
 
 All notable changes to the public AgentJourney package will be documented here.
 
-## 0.2.4 — 2026-12-13
+## 0.2.5 — 2026-12-13
 
 - Preview sessions and search matches from the desktop inbox. Opening a transcript preserves the inbox filters and scroll position. Collapse or expand the inbox at its edge.
 - Open Transcript, Navigate, and Inspector together. Panels sit side by side on desktop and stack on smaller screens. Replay opens a full-screen timeline.
